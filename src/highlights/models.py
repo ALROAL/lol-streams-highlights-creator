@@ -2,6 +2,7 @@
 
 streamers ─< riot_accounts ─< player_games >─ matches
 streamers ─< vods ─< player_games ─ downloads
+             vods ─< unknown_games (games on stream no known account explains)
 
 A streamer can have many Riot accounts, each on its own platform (euw1, kr, ...).
 A match can involve several tracked accounts, e.g. two streamers in the same game, so each
@@ -67,6 +68,12 @@ class DownloadStatus(enum.StrEnum):
     RUNNING = "running"
     DONE = "done"
     FAILED = "failed"
+
+
+class UnknownStatus(enum.StrEnum):
+    OPEN = "open"  # no known account explains it yet
+    RESOLVED = "resolved"  # matched to a game of one of the streamer's accounts
+    IGNORED = "ignored"  # e.g. a replay or someone else's game on screen
 
 
 def _enum(cls: type[enum.Enum]) -> Enum:
@@ -209,6 +216,10 @@ class Vod(Base):
     thumbnail_url: Mapped[str | None] = mapped_column(String(300))
     # Parts Twitch muted for copyrighted music: [{"offset": s, "duration": s}, ...]
     muted_segments: Mapped[list[dict[str, Any]]] = mapped_column(default=list)
+    # Twitch chapters (the category shown): [{"start": s, "end": s, "title": "League of ..."}]
+    chapters: Mapped[list[dict[str, Any]] | None]
+    # Discovery has looked for unknown games up to this position.
+    scanned_until_s: Mapped[float | None]
     last_seen_at: Mapped[datetime]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
@@ -266,3 +277,39 @@ class Download(Base):
         if self.vod_start_s is None or self.vod_end_s is None:
             return None
         return self.vod_end_s - self.vod_start_s
+
+
+class UnknownGame(Base):
+    """A game seen on stream (its in-game clock) that none of the streamer's known
+    accounts explains: a sign of an account we don't know about yet."""
+
+    __tablename__ = "unknown_games"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    vod_id: Mapped[str] = mapped_column(ForeignKey("vods.id", ondelete="CASCADE"))
+    zero_s: Mapped[float]  # broadcast position of in-game 0:00
+    last_seen_s: Mapped[float]  # last position where its clock was read
+    readings: Mapped[int]
+    # Estimated real start (as Riot reports it): broadcast start + zero_s - stream delay.
+    started_at: Mapped[datetime]
+    # Frames saved under the data directory: loading screen (players' names) and in game.
+    screenshots: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    status: Mapped[UnknownStatus] = mapped_column(_enum(UnknownStatus), default=UnknownStatus.OPEN)
+    # Once resolved: the match and the account that played it.
+    match_id: Mapped[str | None] = mapped_column(String(32))
+    account_id: Mapped[int | None] = mapped_column(
+        ForeignKey("riot_accounts.id", ondelete="SET NULL")
+    )
+    notes: Mapped[str | None] = mapped_column(Text)
+    resolved_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+    vod: Mapped[Vod] = relationship()
+    account: Mapped[RiotAccount | None] = relationship()
+
+    __table_args__ = (Index(None, "vod_id"),)
+
+    @property
+    def game_seen_s(self) -> float:
+        """How long the game went on at least (in-game time at the last reading)."""
+        return self.last_seen_s - self.zero_s

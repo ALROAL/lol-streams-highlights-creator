@@ -5,7 +5,7 @@ import logging
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import httpx
 from PIL import Image
@@ -27,15 +27,19 @@ class ClockReader(Protocol):
         """The in-game clock (seconds) shown at broadcast position t, or None."""
 
 
-def stream_url(vod_id: str, max_height: int = 1080) -> str:
-    """The HLS playlist of a broadcast. It expires after some hours, so don't store it."""
+def broadcast_info(vod_id: str, max_height: int = 1080) -> dict[str, Any]:
+    """yt-dlp's view of a broadcast: "url" is its HLS playlist (it expires after some
+    hours, so don't store it), plus "chapters" and "is_live"."""
     options = {"quiet": True, "no_warnings": True, "format": f"best[height<={max_height}]"}
     try:
         with YoutubeDL(options) as ydl:
-            info = ydl.extract_info(f"https://www.twitch.tv/videos/{vod_id}", download=False)
+            return ydl.extract_info(f"https://www.twitch.tv/videos/{vod_id}", download=False)
     except DownloadError as exc:
         raise FrameError(f"Can't open broadcast {vod_id}: {exc}") from exc
-    return info["url"]
+
+
+def stream_url(vod_id: str, max_height: int = 1080) -> str:
+    return broadcast_info(vod_id, max_height)["url"]
 
 
 def grab_frame(source: str, t: float, seek: bool = True, timeout: float = 60) -> Image.Image:
@@ -88,7 +92,7 @@ class BroadcastReader:
     def __init__(self, max_height: int = 1080, client: httpx.Client | None = None) -> None:
         self._max_height = max_height
         self.client = client or http_client()
-        self._urls: dict[str, str] = {}
+        self._info: dict[str, dict[str, Any]] = {}
         self._playlists: dict[str, Playlist] = {}
 
     def __enter__(self) -> "BroadcastReader":
@@ -97,12 +101,25 @@ class BroadcastReader:
     def __exit__(self, *exc: object) -> None:
         self.client.close()
 
+    def info(self, vod_id: str) -> dict[str, Any]:
+        if vod_id not in self._info:
+            self._info[vod_id] = broadcast_info(vod_id, self._max_height)
+        return self._info[vod_id]
+
+    def chapters(self, vod_id: str) -> list[dict[str, Any]]:
+        """[{"start": s, "end": s, "title": "League of Legends"}, ...]; may be empty."""
+        return [
+            {"start": c["start_time"], "end": c["end_time"], "title": c.get("title") or ""}
+            for c in self.info(vod_id).get("chapters") or []
+        ]
+
+    def is_live(self, vod_id: str) -> bool:
+        return bool(self.info(vod_id).get("is_live"))
+
     def playlist(self, vod_id: str, refresh: bool = False) -> Playlist:
         if refresh or vod_id not in self._playlists:
-            if vod_id not in self._urls:
-                self._urls[vod_id] = stream_url(vod_id, self._max_height)
             try:
-                self._playlists[vod_id] = fetch_playlist(self.client, self._urls[vod_id])
+                self._playlists[vod_id] = fetch_playlist(self.client, self.info(vod_id)["url"])
             except HLSError as exc:
                 raise FrameError(f"Broadcast {vod_id}: {exc}") from exc
         return self._playlists[vod_id]

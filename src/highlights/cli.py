@@ -25,6 +25,8 @@ from highlights.models import (
     PlayerGame,
     RiotAccount,
     Streamer,
+    UnknownGame,
+    UnknownStatus,
     Vod,
 )
 from highlights.moments import Moment, to_intervals, total_duration
@@ -37,6 +39,15 @@ from highlights.services.accounts import (
     get_or_create_streamer,
     tracked_accounts,
 )
+from highlights.services.discovery import discover as discover_streamer
+from highlights.services.discovery import (
+    guess_riot_ids,
+    mark_resolved,
+    queue_name,
+    riot_game_near,
+    tags_to_try,
+    twitch_link,
+)
 from highlights.services.downloads import download_game, games_to_download
 from highlights.services.seed import seed_from_file
 from highlights.services.sync import sync_account
@@ -47,9 +58,11 @@ from highlights.video.frames import BroadcastReader
 app = typer.Typer(no_args_is_help=True, help="League of Legends stream highlights.")
 streamer_app = typer.Typer(no_args_is_help=True, help="Twitch streamers.")
 account_app = typer.Typer(no_args_is_help=True, help="Riot accounts of streamers.")
+unknown_app = typer.Typer(help="Games on stream that no known account explains.")
 db_app = typer.Typer(no_args_is_help=True, help="Database.")
 app.add_typer(streamer_app, name="streamer")
 app.add_typer(account_app, name="account")
+app.add_typer(unknown_app, name="unknown")
 app.add_typer(db_app, name="db")
 
 console = Console()
@@ -198,6 +211,76 @@ def account_status(
             fail(f"No account {riot_id!r} in the database.")
         account.status = status
         console.print(f"{account.riot_id} is now {status}.")
+
+
+@account_app.command("guess")
+@riot_errors
+def account_guess(
+    login: Annotated[str, typer.Argument(help="Twitch login of the streamer")],
+    name: Annotated[str, typer.Argument(help='Name seen on stream, e.g. "Mr Ascendant"')],
+    tag: Annotated[
+        list[str] | None, typer.Option(help="Tag to try (repeatable); default: common ones")
+    ] = None,
+    unknown: Annotated[
+        int | None, typer.Option(help="Unknown game it should have played (adds it if so)")
+    ] = None,
+) -> None:
+    """Find a Riot account from a name seen on stream, trying common tags."""
+    with session_scope() as session, riot_client() as client:
+        streamer = require_streamer(session, login)
+        if "#" in name:
+            name, given = split_riot_id(name)
+            tag = [given]
+        tags = tag or tags_to_try(streamer)
+        ug = session.get(UnknownGame, unknown) if unknown is not None else None
+        if unknown is not None and (ug is None or ug.vod.streamer_id != streamer.id):
+            fail(f"No unknown game {unknown} for {streamer.twitch_login}.")
+
+        found = guess_riot_ids(client, name, tags)
+        if not found:
+            fail(
+                f"No account {name!r} with tags {', '.join(tags)}. Most players pick their own "
+                "tag: look the name up on op.gg or lolpros.gg and pass it with --tag."
+            )
+        for acc in found:
+            platform = client.lol_region(acc.puuid)
+            known = session.scalar(select(RiotAccount).where(RiotAccount.puuid == acc.puuid))
+            label = f"[bold]{acc.riot_id}[/bold] ({platform})"
+            if known is not None:
+                label += f", already linked to {known.streamer.twitch_login} ({known.status})"
+            if ug is None:
+                console.print(label)
+                continue
+            hit = riot_game_near(session, client, acc.puuid, platform, ug.started_at)
+            if hit is None:
+                console.print(f"{label}: no game starting at {ug.started_at:%m-%d %H:%M} UTC")
+                continue
+            match_id, queue, _ = hit
+            where = f"broadcast {ug.vod_id} at {hms(ug.zero_s)}"
+            account = known
+            if account is None:
+                account, _ = add_account(
+                    session,
+                    client,
+                    streamer,
+                    acc.riot_id,
+                    source=AccountSource.STREAM,
+                    platform=platform,
+                    notes=f"Seen on stream in {where}: {match_id} ({queue_name(queue)}).",
+                )
+            mark_resolved(ug, match_id, account, f"{queue_name(queue)} game on {account.riot_id}")
+            console.print(
+                f"[green]{label} played {match_id} ({queue_name(queue)}), the game in {where}."
+                f"[/green] Linked to {streamer.twitch_login} as {account.status}."
+            )
+            return
+        if ug is None:
+            console.print(f'Link one with: highlights account add {login} "Name#TAG"')
+        else:
+            console.print(
+                "None of these played that game. Most players pick their own tag: look the "
+                "name up on op.gg or lolpros.gg and pass it with --tag."
+            )
 
 
 @account_app.command("list")
@@ -392,6 +475,119 @@ def download(
                 f"[green]✓[/green] {game_label(pg)} → {d.path}: {size(d.size_bytes)} in "
                 f"{took:.0f}s; 0:00 at {hms(d.game_zero_s)} ({checked}){muted}"
             )
+
+
+@app.command("discover")
+@riot_errors
+def discover(
+    streamer: Annotated[str | None, typer.Option(help="Only this Twitch login")] = None,
+    days: Annotated[int | None, typer.Option(help="Broadcasts from this many days back")] = None,
+    step: Annotated[float, typer.Option(help="Seconds between clock readings")] = 180,
+    rescan: Annotated[bool, typer.Option(help="Scan broadcasts again from the start")] = False,
+) -> None:
+    """Look for games on stream that no known account explains (unknown accounts).
+
+    Run sync first: games it already placed are skipped.
+    """
+    settings = get_settings()
+    since = datetime.now(UTC) - timedelta(days=days or settings.sync_lookback_days)
+    with contextlib.ExitStack() as stack:
+        session = stack.enter_context(session_scope())
+        client = stack.enter_context(riot_client())
+        reader = stack.enter_context(BroadcastReader(settings.vod_max_height))
+        if streamer:
+            streamers = [require_streamer(session, streamer)]
+        else:
+            streamers = list(
+                session.scalars(
+                    select(Streamer).where(Streamer.active).order_by(Streamer.twitch_login)
+                )
+            )
+        for s in streamers:
+            console.rule(s.twitch_login)
+            report = discover_streamer(session, client, reader, s, since, settings, step, rescan)
+            console.print(
+                f"Scanned {hms(report.scanned_s)} of {report.vods} broadcast(s) outside known "
+                f"games: {report.readings} clock readings, {len(report.new)} new game(s)."
+            )
+            for ug in report.resolved:
+                console.print(
+                    f"  [green]Explained[/green] the game at {hms(ug.zero_s)} in {ug.vod_id}: "
+                    f"{ug.notes}"
+                )
+            for p in report.problems:
+                console.print(f"  [yellow]{p}[/yellow]")
+            still_open = [ug for ug in report.new if ug.status == UnknownStatus.OPEN]
+            if still_open:
+                console.print(
+                    f"  [bold]{len(still_open)} unknown game(s)[/bold]: see `highlights unknown`"
+                )
+
+
+@unknown_app.callback(invoke_without_command=True)
+def unknown_list(
+    ctx: typer.Context,
+    streamer: Annotated[str | None, typer.Option(help="Only this Twitch login")] = None,
+    show_all: Annotated[bool, typer.Option("--all", help="Include resolved and ignored")] = False,
+    limit: int = 30,
+) -> None:
+    """List games on stream that no known account explains (`unknown ignore ID` to hide)."""
+    if ctx.invoked_subcommand:
+        return
+    with session_scope() as session:
+        query = (
+            select(UnknownGame)
+            .join(Vod)
+            .join(Streamer)
+            .order_by(UnknownGame.started_at.desc())
+            .limit(limit)
+        )
+        if streamer:
+            query = query.where(Streamer.twitch_login == streamer.lower())
+        if not show_all:
+            query = query.where(UnknownGame.status == UnknownStatus.OPEN)
+        rows = list(session.scalars(query))
+        if not rows:
+            console.print("No unknown games." if show_all else "No open unknown games.")
+            return
+        table = Table(
+            "Id", "Streamer", "Started (UTC)", "Seen", "Watch", "Status", "Screenshots / notes"
+        )
+        for ug in rows:
+            notes = ug.notes or ""
+            if ug.status == UnknownStatus.OPEN:
+                notes = "\n".join(ug.screenshots) or "none"
+            table.add_row(
+                str(ug.id),
+                ug.vod.streamer.twitch_login,
+                ug.started_at.strftime("%m-%d %H:%M"),
+                f"{ug.game_seen_s / 60:.0f}+ min",
+                twitch_link(ug.vod_id, ug.zero_s - 30),
+                ug.status,
+                notes,
+            )
+        console.print(table)
+        console.print(
+            "[dim]Screenshots are in the data folder. Name on the loading screen? "
+            'highlights account guess LOGIN "Name" --unknown ID[/dim]'
+        )
+
+
+@unknown_app.command("ignore")
+def unknown_ignore(
+    ids: Annotated[list[int], typer.Argument(help="Unknown game ids")],
+    note: Annotated[str | None, typer.Option(help="Why, e.g. 'replay'")] = None,
+) -> None:
+    """Hide unknown games that aren't the streamer's (replays, spectating, ...)."""
+    with session_scope() as session:
+        for i in ids:
+            ug = session.get(UnknownGame, i)
+            if ug is None:
+                console.print(f"[yellow]No unknown game {i}.[/yellow]")
+                continue
+            ug.status = UnknownStatus.IGNORED
+            ug.notes = note or ug.notes
+            console.print(f"Ignoring unknown game {i}.")
 
 
 @app.command("vods")
