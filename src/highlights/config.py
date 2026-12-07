@@ -17,6 +17,14 @@ class Settings(BaseSettings):
     # Cluster used for account-v1 lookups. Any of americas, asia or europe can find any account.
     riot_account_cluster: str = "europe"
 
+    # Twitch app (client credentials): only public data is read.
+    twitch_client_id: str = ""
+    twitch_client_secret: SecretStr = SecretStr("")
+    # Frames are grabbed from this quality, straight from Twitch.
+    vod_max_height: int = 1080
+    # Stream delays outside this range (seconds) mean the clock read is wrong.
+    max_stream_delay_s: float = 600
+
     database_url: str = "postgresql+psycopg://highlights:highlights@localhost:5432/highlights"
 
     data_dir: Path = Path("data")

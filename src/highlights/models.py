@@ -8,7 +8,7 @@ tracked player in a match gets its own player_games row.
 """
 
 import enum
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import (
@@ -53,6 +53,11 @@ class AccountSource(enum.StrEnum):
     MANUAL = "manual"  # added by hand
     WEB = "web"  # found on a stats site
     STREAM = "stream"  # spotted on their stream
+
+
+class OffsetSource(enum.StrEnum):
+    TIMESTAMPS = "timestamps"  # estimated from Riot and Twitch start times
+    CLOCK = "clock"  # checked against the in-game clock on screen
 
 
 def _enum(cls: type[enum.Enum]) -> Enum:
@@ -153,10 +158,61 @@ class PlayerGame(Base):
     # [{"kind": "KILL", "t": 312.5, "detail": null}, ...]; null until the timeline is read.
     moments: Mapped[list[dict[str, Any]] | None]
 
+    # Where the game is in the streamer's broadcast. vod_offset_s is the broadcast position
+    # (seconds) of in-game 0:00: first estimated from timestamps, then corrected by reading
+    # the in-game clock. stream_delay_s is how far the broadcast lags the real game.
+    vod_id: Mapped[str | None] = mapped_column(ForeignKey("vods.id", ondelete="SET NULL"))
+    # When the broadcasts were last searched for this game: null means never, so a game
+    # without a vod_id is only "off stream" once this is set.
+    placed_at: Mapped[datetime | None]
+    vod_offset_s: Mapped[float | None]
+    offset_source: Mapped[OffsetSource | None] = mapped_column(_enum(OffsetSource))
+    stream_delay_s: Mapped[float | None]
+    vod_checked_at: Mapped[datetime | None]
+    vod_error: Mapped[str | None] = mapped_column(String(200))
+
     match: Mapped[Match] = relationship(back_populates="players")
     account: Mapped[RiotAccount] = relationship(back_populates="games")
+    vod: Mapped["Vod | None"] = relationship(back_populates="games")
 
     __table_args__ = (
         UniqueConstraint("match_id", "account_id"),
         Index(None, "account_id"),
+        Index(None, "vod_id"),
     )
+
+
+class Vod(Base):
+    """A past broadcast on Twitch (an "archive" video)."""
+
+    __tablename__ = "vods"
+
+    id: Mapped[str] = mapped_column(String(20), primary_key=True)  # Twitch video id
+    streamer_id: Mapped[int] = mapped_column(ForeignKey("streamers.id", ondelete="CASCADE"))
+    stream_id: Mapped[str | None] = mapped_column(String(20))
+    title: Mapped[str] = mapped_column(String(300))
+    started_at: Mapped[datetime]
+    duration_s: Mapped[int]
+    url: Mapped[str] = mapped_column(String(200))
+    thumbnail_url: Mapped[str | None] = mapped_column(String(300))
+    # Parts Twitch muted for copyrighted music: [{"offset": s, "duration": s}, ...]
+    muted_segments: Mapped[list[dict[str, Any]]] = mapped_column(default=list)
+    last_seen_at: Mapped[datetime]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+    streamer: Mapped[Streamer] = relationship()
+    games: Mapped[list[PlayerGame]] = relationship(back_populates="vod")
+
+    __table_args__ = (Index(None, "streamer_id", "started_at"),)
+
+    @property
+    def ended_at(self) -> datetime:
+        return self.started_at + timedelta(seconds=self.duration_s)
+
+    def muted_overlap(self, start_s: float, end_s: float) -> float:
+        """Seconds of [start_s, end_s] (broadcast positions) that Twitch muted."""
+        total = 0.0
+        for seg in self.muted_segments or []:
+            a, b = seg["offset"], seg["offset"] + seg["duration"]
+            total += max(0.0, min(b, end_s) - max(a, start_s))
+        return total

@@ -1,5 +1,6 @@
 """Command line: `highlights --help`."""
 
+import contextlib
 import functools
 import logging
 from datetime import UTC, datetime, timedelta
@@ -15,7 +16,16 @@ from sqlalchemy.orm import selectinload
 
 from highlights.config import get_settings
 from highlights.db import session_scope
-from highlights.models import AccountSource, AccountStatus, Match, PlayerGame, RiotAccount, Streamer
+from highlights.models import (
+    AccountSource,
+    AccountStatus,
+    Match,
+    OffsetSource,
+    PlayerGame,
+    RiotAccount,
+    Streamer,
+    Vod,
+)
 from highlights.moments import Moment, to_intervals, total_duration
 from highlights.riot import AuthError, NotFoundError, RiotClient, split_riot_id
 from highlights.services.accounts import (
@@ -28,6 +38,9 @@ from highlights.services.accounts import (
 )
 from highlights.services.seed import seed_from_file
 from highlights.services.sync import sync_account
+from highlights.services.vods import VodReport, check_games, place_games, sync_vods
+from highlights.twitch import TwitchAuthError, TwitchClient, TwitchError
+from highlights.video.frames import TwitchClockReader
 
 app = typer.Typer(no_args_is_help=True, help="League of Legends stream highlights.")
 streamer_app = typer.Typer(no_args_is_help=True, help="Twitch streamers.")
@@ -229,29 +242,109 @@ def seed(path: Annotated[Path, typer.Argument(exists=True, dir_okay=False)]) -> 
         console.print("Nothing new.")
 
 
+def twitch_client() -> TwitchClient | None:
+    s = get_settings()
+    try:
+        return TwitchClient(s.twitch_client_id, s.twitch_client_secret.get_secret_value())
+    except TwitchAuthError:
+        console.print("[yellow]No Twitch credentials in .env: skipping broadcasts.[/yellow]")
+        return None
+
+
+def hms(seconds: float) -> str:
+    s = round(seconds)
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}"
+
+
 @app.command("sync")
 @riot_errors
 def sync(
     streamer: Annotated[str | None, typer.Option(help="Only this Twitch login")] = None,
     days: Annotated[int | None, typer.Option(help="How far back to look")] = None,
+    twitch: Annotated[bool, typer.Option(help="Find games in Twitch broadcasts")] = True,
+    clock: Annotated[bool, typer.Option(help="Check positions with the in-game clock")] = True,
 ) -> None:
-    """Fetch recent ranked games of tracked accounts and find their highlight moments."""
+    """Fetch recent games, find them in the streamers' broadcasts and check the in-game clock."""
     settings = get_settings()
     since = datetime.now(UTC) - timedelta(days=days or settings.sync_lookback_days)
-    with session_scope() as session, riot_client() as client:
-        only = require_streamer(session, streamer) if streamer else None
-        accounts = tracked_accounts(session, only)
-        if not accounts:
-            fail('No accounts to sync. Add some with: highlights account add LOGIN "Name#TAG"')
-        for account in accounts:
-            report = sync_account(session, client, account, settings, since=since)
-            console.print(
-                f"{account.streamer.twitch_login} / {report.account}: "
-                f"{report.new_matches} new matches, {report.new_games} new games, "
-                f"{report.timelines} timelines"
+    with contextlib.ExitStack() as stack:
+        session = stack.enter_context(session_scope())
+        client = stack.enter_context(riot_client())
+        tw = twitch_client() if twitch else None
+        if tw:
+            stack.enter_context(tw)
+        reader = TwitchClockReader(settings.vod_max_height) if clock else None
+
+        if streamer:
+            streamers = [require_streamer(session, streamer)]
+        else:
+            streamers = list(
+                session.scalars(
+                    select(Streamer).where(Streamer.active).order_by(Streamer.twitch_login)
+                )
             )
-            for err in report.errors:
-                console.print(f"  [yellow]{err}[/yellow]")
+        for s in streamers:
+            console.rule(s.twitch_login)
+            for account in tracked_accounts(session, s):
+                report = sync_account(session, client, account, settings, since=since)
+                console.print(
+                    f"{report.account}: {report.new_matches} new matches, "
+                    f"{report.new_games} new games, {report.timelines} timelines"
+                )
+                for err in report.errors:
+                    console.print(f"  [yellow]{err}[/yellow]")
+            if tw is None:
+                continue
+            vr = VodReport(s.twitch_login)
+            try:
+                vr.new_vods = sync_vods(session, tw, s, since)
+            except TwitchError as exc:
+                console.print(f"[yellow]Twitch: {exc}[/yellow]")
+                continue
+            place_games(session, s, since, vr)
+            if reader:
+                check_games(session, s, since, reader, settings, vr)
+            console.print(
+                f"Broadcasts: {vr.new_vods} new. Games on stream: {vr.on_stream} "
+                f"({vr.verified} checked against the clock now), off stream: {vr.off_stream}"
+            )
+            for p in vr.problems:
+                console.print(f"  [yellow]{p}[/yellow]")
+            for riot_id in vr.confirmed:
+                console.print(f"  [green]Confirmed {riot_id}: its games match the stream.[/green]")
+
+
+@app.command("vods")
+def vods(
+    streamer: Annotated[str | None, typer.Option(help="Only this Twitch login")] = None,
+    limit: int = 20,
+) -> None:
+    """List stored broadcasts, newest first."""
+    with session_scope() as session:
+        query = (
+            select(Vod)
+            .join(Streamer)
+            .options(selectinload(Vod.games), selectinload(Vod.streamer))
+            .order_by(Vod.started_at.desc())
+            .limit(limit)
+        )
+        if streamer:
+            query = query.where(Streamer.twitch_login == streamer.lower())
+        table = Table("Started (UTC)", "Streamer", "Length", "Games", "Muted", "Title", "Id")
+        for v in session.scalars(query):
+            checked = sum(g.offset_source == OffsetSource.CLOCK for g in v.games)
+            games_cell = f"{len(v.games)} ({checked} checked)" if v.games else "-"
+            muted = sum(seg["duration"] for seg in v.muted_segments or [])
+            table.add_row(
+                v.started_at.strftime("%m-%d %H:%M"),
+                v.streamer.twitch_login,
+                hms(v.duration_s),
+                games_cell,
+                hms(muted) if muted else "",
+                v.title[:50],
+                v.id,
+            )
+        console.print(table)
 
 
 @app.command("games")
@@ -283,6 +376,7 @@ def games(
             "KDA",
             "Score",
             "Highlights",
+            "In broadcast",
             "Note",
         )
         for pg in session.scalars(query):
@@ -292,7 +386,16 @@ def games(
                 hl = f"{len(clips)} clips, {total_duration(clips) / 60:.1f} min"
             else:
                 hl = "-"
+            if pg.vod_id and pg.vod_offset_s is not None:
+                mark = "[green]✓[/green]" if pg.offset_source == OffsetSource.CLOCK else "~"
+                where = f"{pg.vod_id} @{hms(pg.vod_offset_s)} {mark}"
+            elif pg.placed_at:
+                where = "[dim]off stream[/dim]"
+            else:
+                where = "[dim]not looked up[/dim]"
             note = pg.skip_reason or ("" if pg.score >= settings.min_score else "low score")
+            if pg.vod_error:
+                note = f"{note}; {pg.vod_error}" if note else pg.vod_error
             table.add_row(
                 m.started_at.strftime("%m-%d %H:%M"),
                 pg.account.streamer.twitch_login,
@@ -303,6 +406,7 @@ def games(
                 f"{pg.kills}/{pg.deaths}/{pg.assists}",
                 f"{pg.score:.2f}",
                 hl,
+                where,
                 f"[dim]{note}[/dim]",
             )
         console.print(table)

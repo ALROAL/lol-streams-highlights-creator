@@ -101,8 +101,12 @@ def _follow_rename(account: RiotAccount, match: Match, p: dict) -> None:
     account.name_seen_at = match.started_at
 
 
+def worth_a_video(pg: PlayerGame, settings: Settings) -> bool:
+    return pg.skip_reason is None and pg.score >= settings.min_score
+
+
 def wants_moments(pg: PlayerGame, settings: Settings) -> bool:
-    return pg.moments is None and pg.skip_reason is None and pg.score >= settings.min_score
+    return pg.moments is None and worth_a_video(pg, settings)
 
 
 def sync_account(

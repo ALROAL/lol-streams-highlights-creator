@@ -24,7 +24,7 @@ they become **confirmed**.
 |---|---|---|
 | 0 | Project setup, Docker, Postgres | done |
 | 1 | Riot data: accounts, matches, highlight moments | done |
-| 2 | Twitch recordings, alignment, section downloads | next |
+| 2 | Twitch recordings, alignment, section downloads | in progress: broadcasts and clock check done |
 | 3 | Rendering with ffmpeg, thumbnails | |
 | 4 | Admin panel (FastAPI + HTMX) | |
 | 5 | YouTube upload and scheduling | |
@@ -34,7 +34,7 @@ they become **confirmed**.
 Needs Docker Desktop.
 
 ```bash
-cp .env.example .env          # then put your Riot API key in .env
+cp .env.example .env          # then put your Riot key and Twitch app credentials in .env
 docker compose up -d db
 docker compose run --rm app highlights db upgrade
 docker compose run --rm app highlights seed config/streamers.toml
@@ -54,16 +54,16 @@ Riot development keys expire every 24 hours: paste the new one into `.env`.
 | `highlights account status "Name#TAG" confirmed` | Confirm or reject an account |
 | `highlights account list` | List streamers and their accounts |
 | `highlights seed FILE` | Add the streamers and accounts listed in a TOML file |
-| `highlights sync` | Fetch recent ranked games and compute their highlight moments |
-| `highlights games` | List the stored games with score and highlights |
+| `highlights sync` | Fetch recent ranked games and their highlight moments, find them in the streamers' broadcasts and check the position with the in-game clock |
+| `highlights games` | List the stored games: score, highlights, position in the broadcast |
+| `highlights vods` | List the stored broadcasts and how many games each one shows |
 
 ## Development
 
-```bash
-uv sync
-uv run pytest                 # unit tests
-uv run ruff check .
-```
+`src/` is mounted into the container, so code changes apply without rebuilding. Rebuild
+(`docker compose build app`) after changing dependencies.
 
-Tests that need Postgres run when `TEST_DATABASE_URL` is set, for example inside Docker:
-`docker compose run --rm app pytest`.
+```bash
+docker compose run --rm app ruff check .
+docker compose run --rm app ruff format src
+```

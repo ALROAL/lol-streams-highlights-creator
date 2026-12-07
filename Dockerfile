@@ -10,7 +10,10 @@ ENV PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:$PATH" \
     DATA_DIR=/data
 WORKDIR /app
-# Phase 2 adds ffmpeg and tesseract here.
+# ffmpeg grabs frames and cuts video; tesseract reads the in-game clock.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg tesseract-ocr \
+    && rm -rf /var/lib/apt/lists/*
 
 # Dependencies first, so code changes don't reinstall them.
 FROM base AS runtime
@@ -21,7 +24,6 @@ COPY config ./config
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev
 CMD ["highlights", "--help"]
 
-# Adds pytest and ruff. docker compose uses this one and mounts src/ for live edits.
+# Adds ruff. docker compose uses this one and mounts src/ for live edits.
 FROM runtime AS dev
-COPY tests ./tests
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked
