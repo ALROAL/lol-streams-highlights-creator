@@ -103,20 +103,39 @@ def extract_moments(timeline: dict, pid: int) -> list[Moment]:
     return sorted(moments, key=lambda m: m.t)
 
 
+@dataclass
+class Group:
+    """One clip: moments whose windows overlap or touch, in-game seconds."""
+
+    start: float
+    end: float
+    moments: list[Moment]
+
+
+def to_groups(
+    moments: list[Moment],
+    windows: dict[str, tuple[float, float]] = WINDOWS,
+    merge_gap: float = 1.0,
+) -> list[Group]:
+    """Turn moments into clips, merging the ones whose windows overlap or touch."""
+    groups: list[Group] = []
+    for m in sorted(moments, key=lambda m: m.t - windows[m.kind][0]):
+        start, end = m.t - windows[m.kind][0], m.t + windows[m.kind][1]
+        if groups and start <= groups[-1].end + merge_gap:
+            groups[-1].end = max(groups[-1].end, end)
+            groups[-1].moments.append(m)
+        else:
+            groups.append(Group(start, end, [m]))
+    return groups
+
+
 def to_intervals(
     moments: list[Moment],
     windows: dict[str, tuple[float, float]] = WINDOWS,
     merge_gap: float = 1.0,
 ) -> list[tuple[float, float]]:
-    """Turn moments into clip intervals (in-game seconds), merging ones that overlap or touch."""
-    raw = sorted((m.t - windows[m.kind][0], m.t + windows[m.kind][1]) for m in moments)
-    merged: list[tuple[float, float]] = []
-    for start, end in raw:
-        if merged and start <= merged[-1][1] + merge_gap:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
-        else:
-            merged.append((start, end))
-    return merged
+    """Clip intervals (in-game seconds), merging ones that overlap or touch."""
+    return [(g.start, g.end) for g in to_groups(moments, windows, merge_gap)]
 
 
 def total_duration(intervals: list[tuple[float, float]]) -> float:

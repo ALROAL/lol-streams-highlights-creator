@@ -2,6 +2,7 @@
 
 streamers ─< riot_accounts ─< player_games >─ matches
 streamers ─< vods ─< player_games ─ downloads
+                         player_games ─ renders (the highlight video)
              vods ─< unknown_games (games on stream no known account explains)
 
 A streamer can have many Riot accounts, each on its own platform (euw1, kr, ...).
@@ -65,6 +66,12 @@ class OffsetSource(enum.StrEnum):
 
 
 class DownloadStatus(enum.StrEnum):
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+
+
+class RenderStatus(enum.StrEnum):
     RUNNING = "running"
     DONE = "done"
     FAILED = "failed"
@@ -193,6 +200,9 @@ class PlayerGame(Base):
     download: Mapped["Download | None"] = relationship(
         back_populates="player_game", passive_deletes=True
     )
+    render: Mapped["Render | None"] = relationship(
+        back_populates="player_game", passive_deletes=True
+    )
 
     __table_args__ = (
         UniqueConstraint("match_id", "account_id"),
@@ -277,6 +287,36 @@ class Download(Base):
         if self.vod_start_s is None or self.vod_end_s is None:
             return None
         return self.vod_end_s - self.vod_start_s
+
+
+class Render(Base):
+    """A game's highlight video, ready to upload: the video, its thumbnail and its text."""
+
+    __tablename__ = "renders"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    player_game_id: Mapped[int] = mapped_column(
+        ForeignKey("player_games.id", ondelete="CASCADE"), unique=True
+    )
+    status: Mapped[RenderStatus] = mapped_column(_enum(RenderStatus))
+    # Paths relative to the data directory.
+    path: Mapped[str] = mapped_column(String(300))
+    thumbnail_path: Mapped[str | None] = mapped_column(String(300))
+    title: Mapped[str] = mapped_column(String(100))  # YouTube allows 100 characters
+    description: Mapped[str] = mapped_column(Text)
+    # The cuts, in positions of the downloaded file:
+    # [{"start": s, "end": s, "moments": ["KILL", ...], "shift": s}, ...]
+    clips: Mapped[list[dict[str, Any]]] = mapped_column(default=list)
+    duration_s: Mapped[float | None]
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    encode_s: Mapped[float | None]  # how long encoding took
+    attempts: Mapped[int] = mapped_column(default=0)
+    error: Mapped[str | None] = mapped_column(String(300))
+    started_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+    player_game: Mapped[PlayerGame] = relationship(back_populates="render")
 
 
 class UnknownGame(Base):

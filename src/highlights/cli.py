@@ -16,6 +16,7 @@ from sqlalchemy.orm import selectinload
 
 from highlights.config import get_settings
 from highlights.db import session_scope
+from highlights.ddragon import DataDragon
 from highlights.models import (
     AccountSource,
     AccountStatus,
@@ -23,6 +24,8 @@ from highlights.models import (
     Match,
     OffsetSource,
     PlayerGame,
+    Render,
+    RenderStatus,
     RiotAccount,
     Streamer,
     UnknownGame,
@@ -49,6 +52,13 @@ from highlights.services.discovery import (
     twitch_link,
 )
 from highlights.services.downloads import download_game, games_to_download
+from highlights.services.render import (
+    game_facts,
+    games_to_render,
+    make_title,
+    render_game,
+    write_thumbnail,
+)
 from highlights.services.seed import seed_from_file
 from highlights.services.sync import sync_account
 from highlights.services.vods import VodReport, check_games, place_games, sync_vods
@@ -76,6 +86,8 @@ def main(verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False) -> N
         handlers=[RichHandler(console=console, show_path=False)],
     )
     logging.getLogger("httpx").setLevel(logging.INFO if verbose else logging.WARNING)
+    for noisy in ("httpcore", "PIL"):  # their debug output is per request / per PNG chunk
+        logging.getLogger(noisy).setLevel(logging.INFO)
 
 
 def riot_client() -> RiotClient:
@@ -475,6 +487,133 @@ def download(
                 f"[green]✓[/green] {game_label(pg)} → {d.path}: {size(d.size_bytes)} in "
                 f"{took:.0f}s; 0:00 at {hms(d.game_zero_s)} ({checked}){muted}"
             )
+
+
+def downloaded_game(session, match: str) -> PlayerGame:
+    pgs = list(session.scalars(select(PlayerGame).where(PlayerGame.match_id == match)))
+    if not pgs:
+        fail(f"No tracked game {match!r}.")
+    for pg in pgs:
+        if pg.download and pg.download.status == DownloadStatus.DONE:
+            return pg
+    fail(f"{match} hasn't been downloaded. Run: highlights download --match {match}")
+    raise AssertionError  # fail() exits
+
+
+@app.command("render")
+def render(
+    streamer: Annotated[str | None, typer.Option(help="Only this Twitch login")] = None,
+    limit: Annotated[int | None, typer.Option("--max", help="At most this many games")] = None,
+    match: Annotated[
+        str | None, typer.Option(help="Only this match (renders it again if it has a video)")
+    ] = None,
+    dry_run: Annotated[bool, typer.Option(help="Only list what would be rendered")] = False,
+) -> None:
+    """Make highlight videos of the downloaded games (newest first)."""
+    from rich.progress import BarColumn, Progress, TextColumn, TimeElapsedColumn
+
+    settings = get_settings()
+    with session_scope() as session, DataDragon(settings.data_dir / "ddragon") as dd:
+        if match:
+            pgs = [downloaded_game(session, match)]
+        else:
+            s = require_streamer(session, streamer) if streamer else None
+            pgs = games_to_render(session, s, limit)
+        if not pgs:
+            console.print("Nothing to render.")
+            return
+        console.print(f"{len(pgs)} game(s) to render:")
+        for pg in pgs:
+            clips = to_intervals([Moment.from_dict(m) for m in pg.moments or []])
+            console.print(
+                f"  {make_title(game_facts(pg, dd))}\n    [dim]{pg.match_id}: {len(clips)} clips, "
+                f"about {hms(total_duration(clips))}[/dim]"
+            )
+        if dry_run:
+            return
+
+        for pg in pgs:
+            columns = (
+                TextColumn("{task.description}"),
+                BarColumn(),
+                TextColumn("{task.fields[done]}"),
+                TimeElapsedColumn(),
+            )
+            with Progress(*columns, console=console, transient=True) as progress:
+                task = progress.add_task(f"{pg.match_id} planning", total=None, done="")
+
+                def on_progress(
+                    done: float, total: float, task=task, progress=progress, match_id=pg.match_id
+                ):
+                    progress.update(
+                        task,
+                        description=f"{match_id} encoding",
+                        completed=done,
+                        total=total,
+                        done=f"{hms(done)} / {hms(total)}",
+                    )
+
+                r = render_game(session, pg, settings, dd, on_progress)
+            if r.error:
+                console.print(f"[yellow]✗ {game_label(pg)}: {r.error}[/yellow]")
+                continue
+            speed = r.duration_s / r.encode_s if r.encode_s else 0
+            moved = sum(abs(c["zero"] - pg.download.game_zero_s) > 0.05 for c in r.clips)
+            moved_note = f", {moved} placed by their own clock" if moved else ""
+            console.print(
+                f"[green]✓[/green] {r.title}\n    → {r.path}: {hms(r.duration_s)}, "
+                f"{len(r.clips)} clips{moved_note}, {size(r.size_bytes)}, encoded in "
+                f"{hms(r.encode_s)} ({speed:.1f}x)"
+            )
+
+
+@app.command("thumbnail")
+def thumbnail(match: Annotated[str, typer.Argument(help="A downloaded match")]) -> None:
+    """Make a game's thumbnail again (after changing the design)."""
+    settings = get_settings()
+    with session_scope() as session, DataDragon(settings.data_dir / "ddragon") as dd:
+        pg = downloaded_game(session, match)
+        path = write_thumbnail(pg, settings, dd)
+        if pg.render:
+            pg.render.thumbnail_path = path.as_posix()
+        console.print(f"Thumbnail: {path.as_posix()}")
+
+
+@app.command("videos")
+def videos(
+    streamer: Annotated[str | None, typer.Option(help="Only this Twitch login")] = None,
+    limit: int = 30,
+) -> None:
+    """List rendered videos, newest game first."""
+    with session_scope() as session:
+        query = (
+            select(Render)
+            .join(Render.player_game)
+            .join(PlayerGame.match)
+            .join(PlayerGame.account)
+            .join(RiotAccount.streamer)
+            .options(selectinload(Render.player_game).selectinload(PlayerGame.match))
+            .order_by(Match.started_at.desc())
+            .limit(limit)
+        )
+        if streamer:
+            query = query.where(Streamer.twitch_login == streamer.lower())
+        table = Table("Game (UTC)", "Title", "Length", "Clips", "Size", "Encoded", "File")
+        for r in session.scalars(query):
+            if r.status == RenderStatus.DONE:
+                file = r.path
+            else:
+                file = f"[yellow]{r.status}[/yellow] {r.error or ''}"
+            table.add_row(
+                r.player_game.match.started_at.strftime("%m-%d %H:%M"),
+                r.title or r.player_game.match_id,
+                hms(r.duration_s) if r.duration_s else "",
+                str(len(r.clips)),
+                size(r.size_bytes) if r.size_bytes else "",
+                f"{r.duration_s / r.encode_s:.1f}x" if r.encode_s and r.duration_s else "",
+                file,
+            )
+        console.print(table)
 
 
 @app.command("discover")

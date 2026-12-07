@@ -10,7 +10,7 @@ ENV PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:$PATH" \
     DATA_DIR=/data
 WORKDIR /app
-# ffmpeg grabs frames and cuts video; tesseract reads the in-game clock.
+# ffmpeg grabs frames, cuts and renders video; tesseract reads the in-game clock.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg tesseract-ocr \
     && rm -rf /var/lib/apt/lists/*
@@ -21,6 +21,7 @@ COPY pyproject.toml uv.lock README.md ./
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --no-install-project
 COPY src ./src
 COPY config ./config
+COPY assets ./assets
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev
 CMD ["highlights", "--help"]
 

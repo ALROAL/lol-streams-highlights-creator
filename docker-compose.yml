@@ -29,6 +29,7 @@ services:
     volumes:
       - ./src:/app/src
       - ./config:/app/config
+      - ./assets:/app/assets
       - ./data:/data
     depends_on:
       db:

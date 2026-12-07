@@ -35,6 +35,15 @@ class Settings(BaseSettings):
     download_workers: int = 8  # segments fetched at once
     min_free_disk_gb: float = 20  # don't start a download that would leave less than this
 
+    # Rendering: intro, the clips joined by short crossfades, outro (from assets_dir).
+    assets_dir: Path = Path("assets")
+    render_intro: bool = True
+    render_outro: bool = True
+    render_transition_s: float = 0.5
+    # x264 settings. YouTube re-encodes everything, so "fast" loses little.
+    render_preset: str = "fast"
+    render_crf: int = 20
+
     # Which games are worth a video. These carry over the 2022 rules.
     match_type: str = "ranked"
     sync_lookback_days: int = 3
