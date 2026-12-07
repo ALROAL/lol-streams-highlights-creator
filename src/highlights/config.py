@@ -27,7 +27,13 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+psycopg://highlights:highlights@localhost:5432/highlights"
 
+    # Downloaded games, screenshots and (later) rendered videos live here.
     data_dir: Path = Path("data")
+    # A download covers the game from a little before in-game 0:00 to after the end screen.
+    download_before_s: float = 30
+    download_after_s: float = 45
+    download_workers: int = 8  # segments fetched at once
+    min_free_disk_gb: float = 20  # don't start a download that would leave less than this
 
     # Which games are worth a video. These carry over the 2022 rules.
     match_type: str = "ranked"

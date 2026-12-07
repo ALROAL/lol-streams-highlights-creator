@@ -13,10 +13,15 @@ Instead of scanning every frame for the scoreboard, v2 lines up timestamps:
 2. Riot's match history gives the real start and end time of every game.
 3. Twitch's API gives the real start time of every stream recording.
 4. The difference says where each game sits in the recording. A read of the in-game clock
-   fine-tunes it (stream delay).
+   fine-tunes it (stream delay, usually 3-5 s).
 
 Accounts are **candidates** until their games line up with the streamer's recordings, then
-they become **confirmed**.
+they become **confirmed** automatically (3 games that match the in-game clock).
+
+Games worth a video are then downloaded: only the game's part of the recording, fetched
+straight from Twitch's HLS playlist, several segments at a time (about 40× real time, so
+a 30-minute game takes under a minute and ~1.5-2 GB at 1080p60). Positions everywhere are
+counted along that playlist, the same way Twitch's player counts them.
 
 ## Status
 
@@ -24,7 +29,7 @@ they become **confirmed**.
 |---|---|---|
 | 0 | Project setup, Docker, Postgres | done |
 | 1 | Riot data: accounts, matches, highlight moments | done |
-| 2 | Twitch recordings, alignment, section downloads | in progress: broadcasts and clock check done |
+| 2 | Twitch recordings, alignment, game downloads | in progress: discovery of unknown accounts left |
 | 3 | Rendering with ffmpeg, thumbnails | |
 | 4 | Admin panel (FastAPI + HTMX) | |
 | 5 | YouTube upload and scheduling | |
@@ -40,9 +45,13 @@ docker compose run --rm app highlights db upgrade
 docker compose run --rm app highlights seed config/streamers.toml
 docker compose run --rm app highlights sync --days 2
 docker compose run --rm app highlights games
+docker compose run --rm app highlights download --max 2
 ```
 
 Riot development keys expire every 24 hours: paste the new one into `.env`.
+
+Downloaded games go to `data/raw/<streamer>/<match id>.mp4` (the `data/` folder is shared
+with the container). Downloads stop when less than `MIN_FREE_DISK_GB` (20 GB) would be left.
 
 ## Commands
 
@@ -55,7 +64,8 @@ Riot development keys expire every 24 hours: paste the new one into `.env`.
 | `highlights account list` | List streamers and their accounts |
 | `highlights seed FILE` | Add the streamers and accounts listed in a TOML file |
 | `highlights sync` | Fetch recent ranked games and their highlight moments, find them in the streamers' broadcasts and check the position with the in-game clock |
-| `highlights games` | List the stored games: score, highlights, position in the broadcast |
+| `highlights download` | Download the games worth a video, newest first (`--max N`, `--streamer`, `--match ID`, `--dry-run`) |
+| `highlights games` | List the stored games: score, highlights, position in the broadcast, download |
 | `highlights vods` | List the stored broadcasts and how many games each one shows |
 
 ## Development

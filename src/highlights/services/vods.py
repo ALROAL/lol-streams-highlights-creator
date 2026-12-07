@@ -4,12 +4,13 @@
 2. Place each game in a broadcast using timestamps: Riot's game start minus the broadcast
    start. That is only off by the stream delay (a few seconds to a few minutes).
 3. Read the in-game clock in two or three frames to get the exact position and the delay.
-4. A candidate account whose games keep matching the clock with the streamer's usual delay
-   is confirmed: a stranger's games would not line up with what is on screen.
+4. A candidate account whose games keep matching the clock, with a steady delay in each
+   broadcast, is confirmed: a stranger's games would not line up with what is on screen.
 """
 
 import logging
 import statistics
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
@@ -135,6 +136,7 @@ def place_games(session: Session, streamer: Streamer, since: datetime, report: V
     )
     games = streamer_games(session, streamer, since)
     delay = typical_delay(games, AccountStatus.CONFIRMED) or typical_delay(games) or 0.0
+    vod_delays = delays_by_vod(games)
     now = datetime.now(UTC)
     for pg in games:
         if pg.offset_source == OffsetSource.CLOCK:
@@ -147,7 +149,9 @@ def place_games(session: Session, streamer: Streamer, since: datetime, report: V
             report.off_stream += 1
             continue
         pg.vod = vod
-        pg.vod_offset_s = (pg.match.started_at - vod.started_at).total_seconds() + delay
+        pg.vod_offset_s = (pg.match.started_at - vod.started_at).total_seconds() + vod_delays.get(
+            vod.id, delay
+        )
         pg.offset_source = OffsetSource.TIMESTAMPS
         report.on_stream += 1
     session.commit()
@@ -263,30 +267,57 @@ def check_games(
     report.confirmed += confirm_candidates(session, streamer, since)
 
 
+def _clocked(g: PlayerGame) -> bool:
+    return g.offset_source == OffsetSource.CLOCK and g.stream_delay_s is not None
+
+
+def delays_by_vod(games: list[PlayerGame]) -> dict[str, float]:
+    """Median clock-checked stream delay in each broadcast. Streamers change it between
+    streams (tyler1: 4 s one day, 12 s the next), but it holds within one."""
+    delays: dict[str, list[float]] = defaultdict(list)
+    for g in games:
+        if _clocked(g) and g.vod_id is not None:
+            delays[g.vod_id].append(g.stream_delay_s)
+    return {vod_id: statistics.median(d) for vod_id, d in delays.items()}
+
+
 def confirm_candidates(session: Session, streamer: Streamer, since: datetime) -> list[str]:
-    """Confirm candidate accounts whose games keep matching the clock on stream."""
+    """Confirm candidate accounts whose games keep matching the clock on stream.
+
+    Evidence is a clock-checked game in a match without any other of the streamer's
+    accounts: a duo partner's game shows the very same clock. Within each broadcast the
+    delays must agree with each other and with the confirmed accounts' games.
+    """
     games = streamer_games(session, streamer, since)
-    streamer_delay = typical_delay(games, AccountStatus.CONFIRMED)
+    accounts_in_match: dict[str, int] = defaultdict(int)
+    for g in games:
+        accounts_in_match[g.match_id] += 1
+    reference = delays_by_vod([g for g in games if g.account.status == AccountStatus.CONFIRMED])
+
     confirmed = []
     for account in {g.account for g in games if g.account.status == AccountStatus.CANDIDATE}:
-        delays = [
-            g.stream_delay_s
+        evidence = [
+            g
             for g in games
-            if g.account_id == account.id
-            and g.offset_source == OffsetSource.CLOCK
-            and g.stream_delay_s is not None
+            if g.account_id == account.id and _clocked(g) and accounts_in_match[g.match_id] == 1
         ]
-        if len(delays) < MIN_GAMES_TO_CONFIRM:
+        if len(evidence) < MIN_GAMES_TO_CONFIRM:
             continue
-        median = statistics.median(delays)
-        if any(abs(d - median) > DELAY_AGREEMENT_S for d in delays):
+        own = delays_by_vod(evidence)
+        if any(abs(g.stream_delay_s - own[g.vod_id]) > DELAY_AGREEMENT_S for g in evidence):
             continue
-        if streamer_delay is not None and abs(median - streamer_delay) > 2 * DELAY_AGREEMENT_S:
+        if any(
+            abs(delay - reference[vod_id]) > 2 * DELAY_AGREEMENT_S
+            for vod_id, delay in own.items()
+            if vod_id in reference
+        ):
             continue
         account.status = AccountStatus.CONFIRMED
+        lo, hi = min(own.values()), max(own.values())
+        delay = f"{lo:.0f}s" if round(lo) == round(hi) else f"{lo:.0f}-{hi:.0f}s"
         note = (
-            f"Confirmed automatically on {datetime.now(UTC):%Y-%m-%d}: {len(delays)} games matched "
-            f"the in-game clock on stream (delay {median:.0f}s)."
+            f"Confirmed automatically on {datetime.now(UTC):%Y-%m-%d}: {len(evidence)} games in "
+            f"{len(own)} broadcasts matched the in-game clock (delay {delay})."
         )
         account.notes = f"{account.notes}\n{note}" if account.notes else note
         confirmed.append(account.riot_id)

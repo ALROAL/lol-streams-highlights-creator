@@ -1,10 +1,12 @@
 """Database tables.
 
 streamers ─< riot_accounts ─< player_games >─ matches
+streamers ─< vods ─< player_games ─ downloads
 
 A streamer can have many Riot accounts, each on its own platform (euw1, kr, ...).
 A match can involve several tracked accounts, e.g. two streamers in the same game, so each
-tracked player in a match gets its own player_games row.
+tracked player in a match gets its own player_games row, placed in that streamer's
+broadcast (vod) and possibly downloaded.
 """
 
 import enum
@@ -12,6 +14,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
     DateTime,
     Enum,
     ForeignKey,
@@ -58,6 +61,12 @@ class AccountSource(enum.StrEnum):
 class OffsetSource(enum.StrEnum):
     TIMESTAMPS = "timestamps"  # estimated from Riot and Twitch start times
     CLOCK = "clock"  # checked against the in-game clock on screen
+
+
+class DownloadStatus(enum.StrEnum):
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
 
 
 def _enum(cls: type[enum.Enum]) -> Enum:
@@ -174,6 +183,9 @@ class PlayerGame(Base):
     match: Mapped[Match] = relationship(back_populates="players")
     account: Mapped[RiotAccount] = relationship(back_populates="games")
     vod: Mapped["Vod | None"] = relationship(back_populates="games")
+    download: Mapped["Download | None"] = relationship(
+        back_populates="player_game", passive_deletes=True
+    )
 
     __table_args__ = (
         UniqueConstraint("match_id", "account_id"),
@@ -216,3 +228,41 @@ class Vod(Base):
             a, b = seg["offset"], seg["offset"] + seg["duration"]
             total += max(0.0, min(b, end_s) - max(a, start_s))
         return total
+
+
+class Download(Base):
+    """A game cut from a broadcast and saved as an MP4 under the data directory."""
+
+    __tablename__ = "downloads"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    player_game_id: Mapped[int] = mapped_column(
+        ForeignKey("player_games.id", ondelete="CASCADE"), unique=True
+    )
+    vod_id: Mapped[str] = mapped_column(ForeignKey("vods.id", ondelete="CASCADE"))
+    status: Mapped[DownloadStatus] = mapped_column(_enum(DownloadStatus))
+    path: Mapped[str] = mapped_column(String(300))  # relative to the data directory
+    # Broadcast positions (seconds) the file covers.
+    vod_start_s: Mapped[float | None]
+    vod_end_s: Mapped[float | None]
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    # Position of in-game 0:00 in the file, and whether the clock in the file confirmed it.
+    game_zero_s: Mapped[float | None]
+    zero_checked: Mapped[bool] = mapped_column(default=False)
+    muted_s: Mapped[float] = mapped_column(default=0.0)  # seconds Twitch muted in the file
+    attempts: Mapped[int] = mapped_column(default=0)
+    error: Mapped[str | None] = mapped_column(String(300))
+    started_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+    player_game: Mapped[PlayerGame] = relationship(back_populates="download")
+    vod: Mapped[Vod] = relationship()
+
+    __table_args__ = (Index(None, "vod_id"),)
+
+    @property
+    def duration_s(self) -> float | None:
+        if self.vod_start_s is None or self.vod_end_s is None:
+            return None
+        return self.vod_end_s - self.vod_start_s

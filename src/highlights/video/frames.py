@@ -1,15 +1,19 @@
-"""Grab single frames from a Twitch broadcast without downloading it."""
+"""Single frames from Twitch broadcasts (without downloading them) and from local files."""
 
 import io
 import logging
 import subprocess
+import tempfile
+from pathlib import Path
 from typing import Protocol
 
+import httpx
 from PIL import Image
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
 
 from highlights.video.clock import read_clock
+from highlights.video.hls import HLSError, Playlist, fetch_playlist, fetch_segment, http_client
 
 log = logging.getLogger(__name__)
 
@@ -34,18 +38,25 @@ def stream_url(vod_id: str, max_height: int = 1080) -> str:
     return info["url"]
 
 
-def grab_frame(url: str, t: float, timeout: float = 60) -> Image.Image:
-    """The frame at t seconds. Seeking before -i makes ffmpeg fetch only one HLS segment."""
+def grab_frame(source: str, t: float, seek: bool = True, timeout: float = 60) -> Image.Image:
+    """The frame at t seconds into a video file.
+
+    seek=True jumps to the keyframe before t and decodes from there: right for MP4 files.
+    In a raw .ts segment that jump can land on the keyframe *after* t (1-2 s late), so
+    segments use seek=False, which decodes from the start (~0.5 s for a 10 s segment).
+    """
+    position = ["-ss", f"{t:.3f}"]
     try:
         result = subprocess.run(
             [
                 "ffmpeg",
                 "-v",
                 "error",
-                "-ss",
-                f"{t:.2f}",
+                "-nostdin",
+                *(position if seek else []),
                 "-i",
-                url,
+                source,
+                *([] if seek else position),
                 "-frames:v",
                 "1",
                 "-f",
@@ -67,15 +78,56 @@ def grab_frame(url: str, t: float, timeout: float = 60) -> Image.Image:
     return Image.open(io.BytesIO(result.stdout)).convert("RGB")
 
 
-class TwitchClockReader:
-    """Reads the in-game clock from broadcasts, resolving each stream URL once."""
+class BroadcastReader:
+    """Frames and the in-game clock from Twitch broadcasts.
 
-    def __init__(self, max_height: int = 1080) -> None:
+    Each broadcast's playlist is fetched once per reader; a frame costs one segment
+    (~10 MB at 1080p60).
+    """
+
+    def __init__(self, max_height: int = 1080, client: httpx.Client | None = None) -> None:
         self._max_height = max_height
+        self.client = client or http_client()
         self._urls: dict[str, str] = {}
+        self._playlists: dict[str, Playlist] = {}
+
+    def __enter__(self) -> "BroadcastReader":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.client.close()
+
+    def playlist(self, vod_id: str, refresh: bool = False) -> Playlist:
+        if refresh or vod_id not in self._playlists:
+            if vod_id not in self._urls:
+                self._urls[vod_id] = stream_url(vod_id, self._max_height)
+            try:
+                self._playlists[vod_id] = fetch_playlist(self.client, self._urls[vod_id])
+            except HLSError as exc:
+                raise FrameError(f"Broadcast {vod_id}: {exc}") from exc
+        return self._playlists[vod_id]
+
+    def frame_at(self, vod_id: str, t: float) -> Image.Image:
+        playlist = self.playlist(vod_id)
+        if t >= playlist.duration:  # a live broadcast keeps growing
+            playlist = self.playlist(vod_id, refresh=True)
+        seg = playlist.at(t)
+        if seg is None:
+            raise FrameError(
+                f"Broadcast {vod_id} is {playlist.duration:.0f}s long: no frame at {t:.0f}s"
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "segment"
+            try:
+                fetch_segment(self.client, seg.url, path)
+                if playlist.init_url:
+                    init = Path(tmp) / "init"
+                    fetch_segment(self.client, playlist.init_url, init)
+                    path.write_bytes(init.read_bytes() + path.read_bytes())
+            except HLSError as exc:
+                raise FrameError(f"Broadcast {vod_id} at {t:.0f}s: {exc}") from exc
+            offset = min(t - seg.start, max(seg.duration - 0.1, 0))
+            return grab_frame(str(path), offset, seek=False)
 
     def clock_at(self, vod_id: str, t: float) -> int | None:
-        if vod_id not in self._urls:
-            self._urls[vod_id] = stream_url(vod_id, self._max_height)
-        frame = grab_frame(self._urls[vod_id], t)
-        return read_clock(frame)
+        return read_clock(self.frame_at(vod_id, t))

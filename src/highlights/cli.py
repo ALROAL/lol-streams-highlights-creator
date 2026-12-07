@@ -19,6 +19,7 @@ from highlights.db import session_scope
 from highlights.models import (
     AccountSource,
     AccountStatus,
+    DownloadStatus,
     Match,
     OffsetSource,
     PlayerGame,
@@ -36,11 +37,12 @@ from highlights.services.accounts import (
     get_or_create_streamer,
     tracked_accounts,
 )
+from highlights.services.downloads import download_game, games_to_download
 from highlights.services.seed import seed_from_file
 from highlights.services.sync import sync_account
 from highlights.services.vods import VodReport, check_games, place_games, sync_vods
 from highlights.twitch import TwitchAuthError, TwitchClient, TwitchError
-from highlights.video.frames import TwitchClockReader
+from highlights.video.frames import BroadcastReader
 
 app = typer.Typer(no_args_is_help=True, help="League of Legends stream highlights.")
 streamer_app = typer.Typer(no_args_is_help=True, help="Twitch streamers.")
@@ -273,7 +275,7 @@ def sync(
         tw = twitch_client() if twitch else None
         if tw:
             stack.enter_context(tw)
-        reader = TwitchClockReader(settings.vod_max_height) if clock else None
+        reader = stack.enter_context(BroadcastReader(settings.vod_max_height)) if clock else None
 
         if streamer:
             streamers = [require_streamer(session, streamer)]
@@ -312,6 +314,84 @@ def sync(
                 console.print(f"  [yellow]{p}[/yellow]")
             for riot_id in vr.confirmed:
                 console.print(f"  [green]Confirmed {riot_id}: its games match the stream.[/green]")
+
+
+def size(n: float) -> str:
+    return f"{n / 1e9:.1f} GB" if n >= 1e9 else f"{n / 1e6:.0f} MB"
+
+
+def game_label(pg: PlayerGame) -> str:
+    return (
+        f"{pg.match_id} {pg.account.streamer.twitch_login} {pg.champion} "
+        f"{pg.kills}/{pg.deaths}/{pg.assists}"
+    )
+
+
+@app.command("download")
+def download(
+    streamer: Annotated[str | None, typer.Option(help="Only this Twitch login")] = None,
+    limit: Annotated[int | None, typer.Option("--max", help="At most this many games")] = None,
+    match: Annotated[
+        str | None, typer.Option(help="Only this match, even if it isn't worth a video")
+    ] = None,
+    dry_run: Annotated[bool, typer.Option(help="Only list what would be downloaded")] = False,
+) -> None:
+    """Download the games worth a video from the broadcasts (newest first)."""
+    from rich.progress import (
+        BarColumn,
+        MofNCompleteColumn,
+        Progress,
+        TextColumn,
+        TimeElapsedColumn,
+    )
+
+    settings = get_settings()
+    with session_scope() as session, BroadcastReader(settings.vod_max_height) as reader:
+        if match:
+            pgs = list(session.scalars(select(PlayerGame).where(PlayerGame.match_id == match)))
+            if not pgs:
+                fail(f"No tracked game {match!r}.")
+            pgs = [pg for pg in pgs if pg.vod_id and pg.vod_offset_s is not None]
+            if not pgs:
+                fail(f"{match} hasn't been found in a broadcast. Run sync first.")
+        else:
+            s = require_streamer(session, streamer) if streamer else None
+            pgs = games_to_download(session, settings, s, limit)
+        if not pgs:
+            console.print("Nothing to download.")
+            return
+        console.print(f"{len(pgs)} game(s) to download:")
+        for pg in pgs:
+            console.print(f"  {game_label(pg)} ({hms(pg.match.duration_s)})")
+        if dry_run:
+            return
+
+        for pg in pgs:
+            columns = (
+                TextColumn("{task.description}"),
+                BarColumn(),
+                MofNCompleteColumn(),
+                TextColumn("segments {task.fields[size]}"),
+                TimeElapsedColumn(),
+            )
+            with Progress(*columns, console=console, transient=True) as progress:
+                task = progress.add_task(pg.match_id, total=None, size="")
+
+                def on_progress(done: int, total: int, nbytes: int, task=task, progress=progress):
+                    progress.update(task, completed=done, total=total, size=size(nbytes))
+
+                started = datetime.now(UTC)
+                d = download_game(session, pg, reader, settings, on_progress)
+            took = (datetime.now(UTC) - started).total_seconds()
+            if d.error:
+                console.print(f"[yellow]✗ {game_label(pg)}: {d.error}[/yellow]")
+                continue
+            checked = "checked in the file" if d.zero_checked else "[yellow]not checked[/yellow]"
+            muted = f", {hms(d.muted_s)} muted" if d.muted_s else ""
+            console.print(
+                f"[green]✓[/green] {game_label(pg)} → {d.path}: {size(d.size_bytes)} in "
+                f"{took:.0f}s; 0:00 at {hms(d.game_zero_s)} ({checked}){muted}"
+            )
 
 
 @app.command("vods")
@@ -360,7 +440,11 @@ def games(
             .join(Match)
             .join(RiotAccount)
             .join(Streamer)
-            .options(selectinload(PlayerGame.match), selectinload(PlayerGame.account))
+            .options(
+                selectinload(PlayerGame.match),
+                selectinload(PlayerGame.account),
+                selectinload(PlayerGame.download),
+            )
             .order_by(Match.started_at.desc())
             .limit(limit)
         )
@@ -377,6 +461,7 @@ def games(
             "Score",
             "Highlights",
             "In broadcast",
+            "File",
             "Note",
         )
         for pg in session.scalars(query):
@@ -393,9 +478,16 @@ def games(
                 where = "[dim]off stream[/dim]"
             else:
                 where = "[dim]not looked up[/dim]"
-            note = pg.skip_reason or ("" if pg.score >= settings.min_score else "low score")
-            if pg.vod_error:
-                note = f"{note}; {pg.vod_error}" if note else pg.vod_error
+            d = pg.download
+            if d is None:
+                file = ""
+            elif d.status == DownloadStatus.DONE:
+                file = f"[green]✓[/green] {size(d.size_bytes)}"
+            else:
+                file = f"[yellow]{d.status}[/yellow]"
+            notes = [pg.skip_reason or ("" if pg.score >= settings.min_score else "low score")]
+            notes += [pg.vod_error or "", d.error if d and d.error else ""]
+            note = "; ".join(n for n in notes if n)
             table.add_row(
                 m.started_at.strftime("%m-%d %H:%M"),
                 pg.account.streamer.twitch_login,
@@ -407,6 +499,7 @@ def games(
                 f"{pg.score:.2f}",
                 hl,
                 where,
+                file,
                 f"[dim]{note}[/dim]",
             )
         console.print(table)

@@ -9,8 +9,16 @@
 [[streamers]]
 twitch = "loltyler1"
 name = "tyler1"
-# No account found yet. Add one when it shows up on stream:
-#   highlights account add loltyler1 "Name#TAG" --source stream
+
+[[streamers.accounts]]
+riot_id = "S8 IS SO FUN#NA1"
+source = "manual"
+notes = "Given by Alex."
+
+[[streamers.accounts]]
+riot_id = "T1 OK GOOD YES#NA1"
+source = "manual"
+notes = "Given by Alex. No ranked games in the week to 2026-12-07."
 
 [[streamers]]
 twitch = "lol_nemesis"
