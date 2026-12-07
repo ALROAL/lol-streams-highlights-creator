@@ -30,6 +30,7 @@ from highlights.models import (
     PlayerGame,
     Render,
     RenderStatus,
+    ReviewStatus,
     RiotAccount,
     Streamer,
 )
@@ -421,6 +422,15 @@ def _asset(settings: Settings, name: str, wanted: bool) -> Piece | None:
     return Piece(path, duration, has_audio=has_audio)
 
 
+def describe(pg: PlayerGame, dd: DataDragon) -> tuple[str, str]:
+    """The generated title and description of a rendered game (its chapters come from the
+    clips saved with the render)."""
+    facts = game_facts(pg, dd)
+    clips = pg.render.clips if pg.render else []
+    chapters = [(c["at"], c["label"]) for c in clips if "at" in c and "label" in c]
+    return make_title(facts), make_description(facts, pg, chapters, dd)
+
+
 def write_thumbnail(pg: PlayerGame, settings: Settings, dd: DataDragon) -> Path:
     """Make (or remake) a game's thumbnail. Returns its path relative to the data dir."""
     relative = thumbnail_path(pg)
@@ -478,12 +488,13 @@ def render_game(
             (0.0 if i == 0 else starts[first + i], c.label(pg.win)) for i, c in enumerate(clips)
         ]
 
-        r.title = make_title(facts)
-        r.description = make_description(facts, pg, chapters, dd)
         r.clips = [
             c.to_dict(pg.win) | {"at": round(at, 2)}
             for c, (at, _) in zip(clips, chapters, strict=True)
         ]
+        if r.edited_at is None:  # edited by hand in the panel: keep them
+            r.title = make_title(facts)
+            r.description = make_description(facts, pg, chapters, dd)
         r.thumbnail_path = write_thumbnail(pg, settings, dd).as_posix()
         session.commit()
 
@@ -502,6 +513,8 @@ def render_game(
         r.duration_s = round(probe(out)[0], 2)
         r.size_bytes = out.stat().st_size
         r.status = RenderStatus.DONE
+        r.review_status = ReviewStatus.PENDING  # a new video: look at it again
+        r.reviewed_at = None
     except (RenderFailed, RenderError, DownloadError, FrameError, httpx.HTTPError, OSError) as exc:
         r.status = RenderStatus.FAILED
         r.error = str(exc)[:300]

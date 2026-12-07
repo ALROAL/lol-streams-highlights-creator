@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Jobs</h1>
+    <div class="sub">Commands run by the worker. One job per lane runs at a time: Riot (sync, discover, accounts), downloads, renders.</div>
+  </div>
+</div>
+
+<details class="card" {{ "open" if not jobs }}>
+  <summary style="cursor: pointer"><strong>Run a command</strong></summary>
+  <div class="run-grid" style="margin-top: 14px">
+    <div class="run-card">
+      <h3>Pipeline</h3>
+      <p>Several steps, one after the other.</p>
+      <form method="post" action="/jobs/pipeline" class="run-form">
+        <div class="form-row" style="margin-bottom: 10px">
+          {% for step in steps %}
+            <label class="check"><input type="checkbox" name="steps" value="{{ step }}" {{ "checked" if step != "discover" }}> {{ step }}</label>
+          {% endfor %}
+        </div>
+        <div class="form-grid" style="margin-bottom: 10px">
+          <label class="field"><span>Streamer</span>
+            <select name="streamer"><option value="">All</option>{% for login in logins %}<option>{{ login }}</option>{% endfor %}</select>
+          </label>
+        </div>
+        <button class="btn btn-primary">Run the pipeline</button>
+      </form>
+    </div>
+    {% for cmd in commands.values() %}
+      <div class="run-card">
+        <h3>{{ cmd.title }}</h3>
+        <p>{{ cmd.help }}</p>
+        {{ m.run_form(cmd, logins) }}
+      </div>
+    {% endfor %}
+  </div>
+</details>
+
+<div class="card tight">
+  <div class="card-head" style="padding: 12px 14px 0">
+    <div class="tabs">
+      {% for name in filters %}<a href="{{ query(request, show=name, page=None) }}" class="{{ 'active' if show == name }}">{{ name | capitalize }}</a>{% endfor %}
+    </div>
+  </div>
+  <div {% if any_active and page == 1 and show == "all" %}hx-get="/jobs/recent" hx-trigger="every 3s" hx-swap="innerHTML"{% endif %}>
+    {% include "jobs/_table.html" %}
+  </div>
+  {{ m.pager(request, page, pages, total) }}
+</div>
+{% endblock %}

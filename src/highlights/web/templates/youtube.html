@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>YouTube</h1>
+    <div class="sub">Not connected yet: the channel link, uploads and analytics come in phase 5.</div>
+  </div>
+  <button class="btn" disabled title="Phase 5">Connect a channel</button>
+</div>
+
+<div class="grid cols-2">
+  <div class="card">
+    <h2>Coming in phase 5</h2>
+    <dl class="kv">
+      <dt>Channel</dt><dd>Sign in with Google once; the panel keeps the access to upload and read statistics.</dd>
+      <dt>Uploads</dt><dd>Approved videos go up with their title, description, chapters and thumbnail, on a schedule (e.g. a few a day), private or scheduled first if you like.</dd>
+      <dt>Analytics</dt><dd>Per video: views, watch time, average view duration, click-through rate on the thumbnail, likes and subscribers gained. Compared by streamer, champion, length and thumbnail style.</dd>
+      <dt>Feedback</dt><dd>Use what does well (length, kinds of clips, thumbnails) to tune the settings.</dd>
+    </dl>
+  </div>
+  <div class="card">
+    <h2>Ready to upload</h2>
+    {% if approved %}
+      <table>
+        <tbody>
+        {% for r in approved %}
+          <tr class="row-link" data-href="/videos/{{ r.id }}">
+            <td><a href="/videos/{{ r.id }}">{{ r.title }}</a></td>
+            <td class="num nowrap">{{ r.duration_s | hms }}</td>
+            <td class="nowrap dim small">approved {{ m.time(r.reviewed_at, "ago") }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <div class="empty">No approved videos yet. Approve some in <a href="/videos">Videos</a>.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

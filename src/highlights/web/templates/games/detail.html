@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{% set d = pg.download %}{% set r = pg.render %}
+<div class="page-head">
+  <div style="display: flex; gap: 14px; align-items: center">
+    {% set icon = champion_icon(pg.champion) %}
+    {% if icon %}<img class="icon lg" src="{{ icon }}" alt="">{% endif %}
+    <div>
+      <div class="dim small"><a href="/games">Games</a> / {{ pg.match_id }}</div>
+      <h1>{{ champion_name(pg.champion) }} {{ POSITION_NAMES.get(pg.position, pg.position) }} — {{ pg.account.streamer.display_name }}</h1>
+      <div class="sub">
+        {{ m.badge("win" if pg.win else "loss") }} {{ m.kda(pg) }} ·
+        {{ m.time(match.started_at) }} · {{ match.duration_s | hms }} · {{ queue_name(match.queue_id) }} ·
+        patch {{ match.game_version.split(".")[:2] | join(".") }} · {{ pg.account.riot_id }} ({{ pg.account.platform }})
+      </div>
+    </div>
+  </div>
+  <div class="actions">
+    {% if pg.vod_id and pg.vod_offset_s is not none %}
+      <a class="btn" href="{{ twitch_link(pg.vod_id, pg.vod_offset_s - 30) }}" target="_blank" rel="noopener">Watch on Twitch</a>
+      <form method="post" action="/games/{{ pg.id }}/download" class="inline" {% if d and d.status == "done" %}data-confirm="Download this game again?"{% endif %}>
+        <button class="btn">{{ "Download again" if d and d.status == "done" else "Download" }}</button>
+      </form>
+    {% endif %}
+    {% if d and d.status == "done" %}
+      <form method="post" action="/games/{{ pg.id }}/render" class="inline">
+        <button class="btn btn-primary">{{ "Render again" if r else "Render" }}</button>
+      </form>
+    {% endif %}
+    <a class="btn btn-ghost" href="/db/player_games/row?id={{ pg.id }}">Raw data</a>
+  </div>
+</div>
+
+<div class="grid cols-3">
+  <div class="card">
+    <h2>Worth a video?</h2>
+    <dl class="kv">
+      <dt>Score</dt><dd class="{{ 'green' if pg.score >= min_score else 'amber' }}">{{ "%.2f" | format(pg.score) }} <span class="dim small">(needs {{ min_score }})</span></dd>
+      <dt>Skipped</dt><dd>{{ pg.skip_reason or "no" }}</dd>
+      <dt>Moments</dt><dd>{{ moments | length }} → {{ groups | length }} clips, {{ clip_s | hms }}</dd>
+    </dl>
+    {% if others %}<p class="dim small" style="margin-top: 10px">Also tracked in this game: {% for o in others %}<a href="/games/{{ o.id }}">{{ o.account.streamer.twitch_login }}</a>{{ ", " if not loop.last }}{% endfor %}</p>{% endif %}
+  </div>
+
+  <div class="card">
+    <h2>In the broadcast</h2>
+    {% if pg.vod_id %}
+    <dl class="kv">
+      <dt>Broadcast</dt><dd><a href="/games?vod={{ pg.vod_id }}">{{ pg.vod_id }}</a></dd>
+      <dt>0:00 at</dt><dd>{{ pg.vod_offset_s | hms }} {{ m.badge(pg.offset_source) if pg.offset_source }}</dd>
+      <dt>Stream delay</dt><dd>{{ "%.1f s" | format(pg.stream_delay_s) if pg.stream_delay_s is not none else "—" }}</dd>
+      <dt>Checked</dt><dd>{{ m.time(pg.vod_checked_at) }}</dd>
+      {% if pg.vod_error %}<dt>Problem</dt><dd class="amber">{{ pg.vod_error }}</dd>{% endif %}
+    </dl>
+    {% elif pg.placed_at %}<p class="dim">Not in any broadcast (played off stream).</p>
+    {% else %}<p class="dim">Not looked up yet: run a sync.</p>{% endif %}
+  </div>
+
+  <div class="card">
+    <h2>File and video</h2>
+    <dl class="kv">
+      <dt>Download</dt>
+      <dd>
+        {% if d %}{{ m.badge(d.status) }} {{ d.size_bytes | size }}
+          {% if d.status == "done" %}<div class="dim small">0:00 at {{ d.game_zero_s | hms }} in the file{{ " (checked)" if d.zero_checked }}{% if d.muted_s %}, {{ d.muted_s | hms }} muted by Twitch{% endif %}</div>{% endif %}
+          {% if d.error %}<div class="red small">{{ d.error }}</div>{% endif %}
+        {% else %}<span class="dim">no</span>{% endif %}
+      </dd>
+      <dt>Video</dt>
+      <dd>{% if r %}<a href="/videos/{{ r.id }}">{{ m.badge(r.review_status if r.status == "done" else r.status) }} {{ r.duration_s | hms }}</a>{% if r.error %}<div class="red small">{{ r.error }}</div>{% endif %}{% else %}<span class="dim">no</span>{% endif %}</dd>
+    </dl>
+  </div>
+</div>
+
+<div class="grid cols-2">
+  <div class="card">
+    <h2>Moments</h2>
+    {% if moments %}
+    <div class="table-wrap" style="max-height: 460px; overflow-y: auto">
+    <table>
+      <thead><tr><th>Clock</th><th>What</th><th>Detail</th></tr></thead>
+      <tbody>
+      {% for mo in moments %}
+        <tr><td class="mono">{{ mo.t | hms }}</td><td>{{ mo.kind | replace("_", " ") | lower | capitalize }}</td><td class="dim small">{{ mo.detail or "" }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}<div class="empty">No timeline yet.</div>{% endif %}
+  </div>
+
+  <div class="card">
+    <h2>Clips</h2>
+    {% if groups %}
+    <div class="table-wrap" style="max-height: 460px; overflow-y: auto">
+    <table>
+      <thead><tr><th>From</th><th>To</th><th class="num">Length</th><th>Moments</th></tr></thead>
+      <tbody>
+      {% for g in groups %}
+        <tr><td class="mono">{{ g.start | hms }}</td><td class="mono">{{ g.end | hms }}</td><td class="num">{{ (g.end - g.start) | hms }}</td>
+          <td><div class="chips">{% for mo in g.moments %}<span class="chip">{{ mo.kind | replace("_", " ") | lower }}</span>{% endfor %}</div></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <p class="dim small" style="margin-top: 8px">In-game clock. The video moves each edge up to 2.5 s to the quietest moment.</p>
+    {% else %}<div class="empty">No clips.</div>{% endif %}
+  </div>
+</div>
+
+{% if teams %}
+<div class="card tight">
+  <h2>Players</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Team</th><th>Champion</th><th>Player</th><th>Role</th><th>KDA</th><th class="num">CS</th><th class="num">Damage</th><th class="num">Gold</th><th>Build</th></tr></thead>
+    <tbody>
+    {% for team_id, players in teams %}
+      {% for p in players %}
+      <tr style="{{ 'background: rgba(200,170,110,.08)' if p.participantId == pg.participant_id }}">
+        <td>{% if loop.first %}{{ "Blue" if team_id == 100 else "Red" }} {{ m.badge("win" if p.win else "loss") }}{% endif %}</td>
+        <td class="nowrap">{{ m.champ(p.championName, "sm") }}</td>
+        <td class="small">{{ p.riotIdGameName or p.summonerName or "" }}{% if p.riotIdTagline %}<span class="dim">#{{ p.riotIdTagline }}</span>{% endif %}</td>
+        <td class="dim">{{ POSITION_NAMES.get(p.teamPosition, p.teamPosition) }}</td>
+        <td class="nowrap">{{ p.kills }} / <span class="red">{{ p.deaths }}</span> / {{ p.assists }}</td>
+        <td class="num">{{ (p.totalMinionsKilled or 0) + (p.neutralMinionsKilled or 0) }}</td>
+        <td class="num">{{ "{:,}".format(p.totalDamageDealtToChampions or 0) }}</td>
+        <td class="num">{{ "{:,}".format(p.goldEarned or 0) }}</td>
+        <td class="nowrap">{% for i in range(7) %}{% set url = item_icon(p["item" ~ i]) %}{% if url %}<img class="icon sm" src="{{ url }}" alt="" loading="lazy"> {% endif %}{% endfor %}</td>
+      </tr>
+      {% endfor %}
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

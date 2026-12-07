@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Games</h1>
+    <div class="sub">Every game of the tracked accounts, newest first{% if vod %}, in broadcast <code>{{ vod }}</code> (<a href="{{ query(request, vod=None) }}">all</a>){% endif %}.</div>
+  </div>
+</div>
+
+<div class="filters">
+  <div class="tabs">
+    {% for key, label in states.items() %}<a href="{{ query(request, state=key, page=None) }}" class="{{ 'active' if state == key }}">{{ label }}</a>{% endfor %}
+  </div>
+  <form method="get" class="form-row" style="margin-left: auto">
+    <input type="hidden" name="state" value="{{ state }}">
+    {% if vod %}<input type="hidden" name="vod" value="{{ vod }}">{% endif %}
+    <select name="streamer" onchange="this.form.submit()">
+      <option value="">All streamers</option>
+      {% for login in logins %}<option {{ "selected" if login == streamer }}>{{ login }}</option>{% endfor %}
+    </select>
+    <input type="search" name="q" value="{{ q }}" placeholder="Champion, match, account">
+  </form>
+</div>
+
+<div class="card tight">
+{% if games %}
+<div class="table-wrap">
+<table>
+  <thead><tr>
+    <th>Started</th><th>Streamer</th><th>Champion</th><th>Pos</th><th>Result</th><th>KDA</th>
+    <th class="num">Score</th><th>Highlights</th><th>Broadcast</th><th>File</th><th>Video</th><th>Note</th>
+  </tr></thead>
+  <tbody>
+  {% for pg, n_clips, clip_s in games %}
+    {% set d = pg.download %}{% set r = pg.render %}
+    <tr class="row-link" data-href="/games/{{ pg.id }}">
+      <td class="nowrap">{{ m.time(pg.match.started_at) }}</td>
+      <td>{{ pg.account.streamer.twitch_login }}<div class="dim small">{{ pg.account.riot_id }}</div></td>
+      <td class="nowrap"><a href="/games/{{ pg.id }}">{{ m.champ(pg.champion) }}</a></td>
+      <td class="dim">{{ POSITION_NAMES.get(pg.position, pg.position) }}</td>
+      <td>{{ m.badge("win" if pg.win else "loss") }}</td>
+      <td>{{ m.kda(pg) }}</td>
+      <td class="num {{ 'dim' if pg.score < min_score }}">{{ "%.2f" | format(pg.score) }}</td>
+      <td class="nowrap">{% if pg.moments is not none %}{{ n_clips }} clips · {{ clip_s | hms }}{% else %}<span class="dim">—</span>{% endif %}</td>
+      <td class="nowrap">
+        {% if pg.vod_id and pg.vod_offset_s is not none %}
+          <a href="{{ twitch_link(pg.vod_id, pg.vod_offset_s - 30) }}" target="_blank" rel="noopener">{{ pg.vod_offset_s | hms }}</a>
+          {% if pg.offset_source == "clock" %}<span class="green" title="Checked with the in-game clock">✓</span>{% else %}<span class="dim" title="Estimated from start times">~</span>{% endif %}
+        {% elif pg.placed_at %}<span class="dim">off stream</span>
+        {% else %}<span class="dim">—</span>{% endif %}
+      </td>
+      <td class="nowrap">{% if d %}{% if d.status == "done" %}<span class="green">✓</span> {{ d.size_bytes | size }}{% else %}{{ m.badge(d.status) }}{% endif %}{% endif %}</td>
+      <td class="nowrap">{% if r %}<a href="/videos/{{ r.id }}">{{ m.badge(r.review_status if r.status == "done" else r.status) }}</a>{% endif %}</td>
+      <td class="dim small" style="max-width: 260px">{{ [pg.skip_reason, pg.vod_error, d.error if d else None, r.error if r else None] | select | join("; ") }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{{ m.pager(request, page, pages, total) }}
+{% else %}
+<div class="empty">No games match.</div>
+{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <div class="dim small"><a href="/db">Database</a> /</div>
+    <h1>SQL console</h1>
+    <div class="sub">One statement, read-only, stopped after 15 seconds; at most 500 rows are shown.</div>
+  </div>
+</div>
+
+<div class="grid cols-main">
+  <form class="card" method="post" action="/db/sql" id="sql-form">
+    <textarea class="code" name="sql" rows="10" placeholder="select * from jobs order by id desc limit 10" id="sql" required>{{ sql }}</textarea>
+    <div class="actions" style="margin-top: 10px">
+      <button class="btn btn-primary">Run</button>
+      <span class="dim small">Ctrl+Enter</span>
+    </div>
+  </form>
+  <div class="card">
+    <h2>Examples</h2>
+    {% for label, example in examples %}
+      <div style="margin-bottom: 8px"><a href="#" onclick="document.getElementById('sql').value = this.dataset.sql; return false" data-sql="{{ example }}">{{ label }}</a></div>
+    {% endfor %}
+  </div>
+</div>
+
+{% if result %}
+<div class="card tight">
+  <div class="card-head" style="padding: 12px 16px 0">
+    <h2>Result</h2>
+    <span class="dim small">{{ result.rows | length }} row{{ "s" if result.rows | length != 1 }}{{ " (more not shown)" if result.more }} · {{ result.ms }} ms</span>
+  </div>
+  {% if result.error %}
+    <pre class="log red" style="margin: 0 16px 16px">{{ result.error }}</pre>
+  {% else %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr>{% for c in result.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+      <tbody>
+      {% for row in result.rows %}
+        <tr>{% for v in row %}<td>{% if v is none %}<span class="null">null</span>{% else %}<div class="cell" title="{{ v }}">{{ v }}</div>{% endif %}</td>{% endfor %}</tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+<script>
+  document.getElementById("sql").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) document.getElementById("sql-form").requestSubmit();
+  });
+</script>
+{% endblock %}

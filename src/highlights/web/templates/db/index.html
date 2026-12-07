@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Database</h1>
+    <div class="sub">Every table, read-only. Changes happen through the other pages and the jobs.</div>
+  </div>
+  <a class="btn btn-primary" href="/db/sql">SQL console</a>
+</div>
+<div class="card tight">
+  <table>
+    <thead><tr><th>Table</th><th class="num">Rows</th><th class="num">Columns</th><th class="num">Size on disk</th></tr></thead>
+    <tbody>
+    {% for name, count, ncols in tables %}
+      <tr class="row-link" data-href="/db/{{ name }}">
+        <td><a href="/db/{{ name }}"><code>{{ name }}</code></a></td>
+        <td class="num">{{ "{:,}".format(count) }}</td>
+        <td class="num">{{ ncols }}</td>
+        <td class="num">{{ sizes.get(name) | size }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

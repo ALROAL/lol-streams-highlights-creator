@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Broadcasts</h1>
+    <div class="sub">The streamers' Twitch recordings and where their games sit in them.</div>
+  </div>
+  <form method="get" class="form-row">
+    <select name="streamer" onchange="this.form.submit()">
+      <option value="">All streamers</option>
+      {% for login in logins %}<option {{ "selected" if login == streamer }}>{{ login }}</option>{% endfor %}
+    </select>
+  </form>
+</div>
+
+<div class="legend" style="margin-bottom: 12px">
+  <span><i style="background: var(--green)"></i>downloaded</span>
+  <span><i style="background: var(--gold)"></i>checked with the clock</span>
+  <span><i style="background: #6f7892"></i>estimated</span>
+  <span><i style="background: var(--amber)"></i>unknown game</span>
+  <span><i style="background: rgba(78,161,255,.35)"></i>scanned by discover</span>
+</div>
+
+<div class="card tight">
+{% if rows %}
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Started</th><th>Streamer</th><th class="num">Length</th><th style="width: 38%">Timeline</th><th>Games</th><th>Muted</th><th>Title</th></tr></thead>
+  <tbody>
+  {% for row in rows %}{% set v = row.vod %}
+    <tr>
+      <td class="nowrap">{{ m.time(v.started_at) }}</td>
+      <td>{{ v.streamer.twitch_login }}</td>
+      <td class="num">{{ v.duration_s | hms }}</td>
+      <td>
+        <div class="timeline">
+          {% for s in row.spans %}
+            {% if s.href %}<a href="{{ s.href }}"><span class="{{ s.cls }}" style="left: {{ s.left }}%; width: {{ s.width }}%" title="{{ s.title }}"></span></a>
+            {% else %}<span class="{{ s.cls }}" style="left: {{ s.left }}%; width: {{ s.width }}%" title="{{ s.title }}"></span>{% endif %}
+          {% endfor %}
+        </div>
+      </td>
+      <td class="nowrap">
+        {% if row.games %}<a href="/games?vod={{ v.id }}">{{ row.games }} game{{ "s" if row.games != 1 }}</a> <span class="dim small">({{ row.checked }} checked)</span>{% else %}<span class="dim">—</span>{% endif %}
+        {% if row.unknown %}<div><a class="amber small" href="/unknown">{{ row.unknown }} unknown</a></div>{% endif %}
+      </td>
+      <td class="dim">{{ row.muted | hms if row.muted else "" }}</td>
+      <td class="small" style="max-width: 280px"><a href="{{ v.url }}" target="_blank" rel="noopener">{{ v.title }}</a> <span class="dim">{{ v.id }}</span></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{{ m.pager(request, page, pages, total) }}
+{% else %}
+<div class="empty">No broadcasts yet: run a sync.</div>
+{% endif %}
+</div>
+{% endblock %}

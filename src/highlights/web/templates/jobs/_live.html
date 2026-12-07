@@ -1,0 +1,40 @@
+{% import "macros.html" as m %}
+<div id="job" {% if not job.finished %}hx-get="/jobs/{{ job.id }}/live" hx-trigger="every 1500ms" hx-swap="outerHTML"{% endif %}>
+  <div class="card">
+    <div class="card-head">
+      <div class="actions">
+        {{ m.badge(job.status) }}
+        {% if job.cancel_requested and not job.finished %}<span class="dim">stopping…</span>{% endif %}
+        {% if problems %}<span class="badge b-amber">{{ problems }} problem{{ "s" if problems != 1 }}</span>{% endif %}
+        {% if job.exit_code is not none and job.exit_code != 0 %}<span class="dim small">exit code {{ job.exit_code }}</span>{% endif %}
+      </div>
+      <div class="actions">
+        {% if not job.finished %}
+          <form method="post" action="/jobs/{{ job.id }}/cancel" class="inline" data-confirm="Stop this job?">
+            <button class="btn btn-danger btn-sm">{{ "Stop" if job.status == "running" else "Cancel" }}</button>
+          </form>
+        {% endif %}
+        <form method="post" action="/jobs/{{ job.id }}/rerun" class="inline">
+          <button class="btn btn-sm">Run again</button>
+        </form>
+      </div>
+    </div>
+    <dl class="kv">
+      <dt>Command</dt><dd><code>{{ cmd }}</code></dd>
+      <dt>Queued</dt><dd>{{ m.time(job.created_at) }} {% if job.source == "schedule" %}<span class="badge b-gold">by the schedule</span>{% endif %}</dd>
+      {% if job.after_id %}<dt>After</dt><dd><a href="/jobs/{{ job.after_id }}">job {{ job.after_id }}</a>{% if job.status == "queued" %} <span class="dim">(waits for it to finish)</span>{% endif %}</dd>{% endif %}
+      <dt>Started</dt><dd>{{ m.time(job.started_at) }}</dd>
+      <dt>Took</dt><dd>{{ job.duration_s | hms or "—" }}</dd>
+    </dl>
+    {% if job.status == "running" %}<div style="margin-top: 14px">{{ m.job_progress(job) }}</div>{% endif %}
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h2>Output</h2>{% if log_cut %}<span class="dim small">last part only while it runs</span>{% endif %}</div>
+    {% if log %}
+      <pre class="log" data-follow>{{ log }}</pre>
+    {% else %}
+      <div class="empty">{{ "Waiting for the worker…" if job.status == "queued" else "No output." }}</div>
+    {% endif %}
+  </div>
+</div>

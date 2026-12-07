@@ -1,0 +1,13 @@
+{% import "macros.html" as m %}
+<div id="checks">
+  <dl class="kv" style="margin-top: 6px">
+    <dt>Riot key</dt>
+    <dd>
+      <span class="{{ riot[0] }}">● {{ riot[1] }}</span>
+      {% if riot_saved_at %}<div class="dim small">saved in the panel {{ m.time(riot_saved_at, "ago") }}; development keys last 24 h</div>{% endif %}
+    </dd>
+    <dt>Twitch app</dt>
+    <dd><span class="{{ twitch[0] }}">● {{ twitch[1] }}</span></dd>
+  </dl>
+  <button class="btn btn-sm btn-ghost" style="margin-top: 8px" hx-get="/status/checks?fresh=1" hx-target="#checks" hx-swap="outerHTML">Check again</button>
+</div>

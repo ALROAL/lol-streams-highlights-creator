@@ -149,6 +149,10 @@ class RiotClient:
 
     # -- account-v1 ---------------------------------------------------------
 
+    def check_key(self) -> None:
+        """One cheap request: raises AuthError if Riot rejects the key."""
+        self._get("euw1", "/lol/status/v4/platform-data")
+
     def account_by_riot_id(self, game_name: str, tag_line: str) -> RiotAccount:
         path = (
             "/riot/account/v1/accounts/by-riot-id/"

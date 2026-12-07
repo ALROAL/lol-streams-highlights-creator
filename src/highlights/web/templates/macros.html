@@ -1,0 +1,82 @@
+{% macro badge(status) -%}
+  {%- set s = status | string -%}
+  {%- set cls = {
+    "done": "b-green", "confirmed": "b-green", "approved": "b-green", "resolved": "b-green", "win": "b-green",
+    "failed": "b-red", "rejected": "b-red", "loss": "b-red",
+    "running": "b-blue b-running", "queued": "",
+    "pending": "b-amber", "candidate": "b-amber", "open": "b-amber",
+    "cancelled": "", "ignored": "",
+    "clock": "b-gold", "timestamps": "",
+  }.get(s, "") -%}
+  <span class="badge {{ cls }}">{{ s }}</span>
+{%- endmacro %}
+
+{% macro time(dt, fmt="datetime") -%}
+  {%- if dt -%}<time datetime="{{ dt | iso }}" data-format="{{ fmt }}">{{ dt.strftime("%Y-%m-%d %H:%M") }} UTC</time>{%- else -%}<span class="dim">—</span>{%- endif -%}
+{%- endmacro %}
+
+{% macro champ(riot_name, size="") -%}
+  <span class="champ">
+    {%- set url = champion_icon(riot_name) -%}
+    {% if url %}<img class="icon {{ size }}" src="{{ url }}" alt="" loading="lazy">{% endif %}
+    <span>{{ champion_name(riot_name) }}</span>
+  </span>
+{%- endmacro %}
+
+{% macro job_progress(job) -%}
+  {%- set p = job.progress or {} -%}
+  {%- if job.status == "running" -%}
+    {%- if p.total -%}
+      <div class="progress"><span style="width: {{ (100 * p.done / p.total) | round(1) }}%"></span></div>
+    {%- else -%}
+      <div class="progress indeterminate"><span></span></div>
+    {%- endif -%}
+    {% if p.label %}<div class="small dim" style="margin-top: 4px">{{ p.label }}</div>{% endif %}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro run_form(cmd, streamers, values={}, button=None, hidden=False) -%}
+  <form method="post" action="/jobs" class="run-form">
+    <input type="hidden" name="command" value="{{ cmd.name }}">
+    {% if hidden %}
+      {% for name, value in values.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+    {% else %}
+    <div class="form-grid">
+      {% for opt in cmd.options %}
+        {% set v = values.get(opt.name, "") %}
+        {% if opt.kind == "bool" %}
+          <label class="check"><input type="checkbox" name="{{ opt.name }}" value="1" {{ "checked" if v }}> {{ opt.label }}</label>
+        {% elif opt.streamer_choice %}
+          <label class="field"><span>{{ opt.label }}</span>
+            <select name="{{ opt.name }}" {{ "required" if opt.required }}>
+              {% if not opt.required %}<option value="">All</option>{% endif %}
+              {% for login in streamers %}<option value="{{ login }}" {{ "selected" if login == v }}>{{ login }}</option>{% endfor %}
+            </select>
+          </label>
+        {% else %}
+          <label class="field"><span>{{ opt.label }}</span>
+            <input type="{{ 'number' if opt.kind == 'int' else 'text' }}" name="{{ opt.name }}" value="{{ v }}"
+                   placeholder="{{ opt.help }}" title="{{ opt.help }}" {{ "required" if opt.required }} {{ 'min=0' if opt.kind == 'int' }}>
+          </label>
+        {% endif %}
+      {% endfor %}
+    </div>
+    {% endif %}
+    <div><button class="btn btn-primary" type="submit">{{ button or ("Run " ~ cmd.title | lower) }}</button></div>
+  </form>
+{%- endmacro %}
+
+{% macro pager(request, page, pages, total) -%}
+  <div class="pager">
+    <span>{{ total }} row{{ "s" if total != 1 }}</span>
+    {% if pages > 1 %}
+      {% if page > 1 %}<a class="btn btn-sm" href="{{ query(request, page=page - 1) }}">← Prev</a>{% endif %}
+      <span>Page {{ page }} of {{ pages }}</span>
+      {% if page < pages %}<a class="btn btn-sm" href="{{ query(request, page=page + 1) }}">Next →</a>{% endif %}
+    {% endif %}
+  </div>
+{%- endmacro %}
+
+{% macro kda(pg) -%}
+  <span class="nowrap">{{ pg.kills }} / <span class="red">{{ pg.deaths }}</span> / {{ pg.assists }}</span>
+{%- endmacro %}

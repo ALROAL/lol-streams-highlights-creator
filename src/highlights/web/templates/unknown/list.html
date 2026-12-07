@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Unknown games</h1>
+    <div class="sub">Games seen on stream (by their in-game clock) that none of the streamer's known accounts played. Found by <em>Discover</em>.</div>
+  </div>
+  <form method="get" class="form-row">
+    <input type="hidden" name="status" value="{{ status }}">
+    <select name="streamer" onchange="this.form.submit()">
+      <option value="">All streamers</option>
+      {% for login in logins %}<option {{ "selected" if login == streamer }}>{{ login }}</option>{% endfor %}
+    </select>
+  </form>
+</div>
+
+<div class="filters">
+  <div class="tabs">
+    {% for t in tabs %}
+      <a href="{{ query(request, status=t) }}" class="{{ 'active' if status == t }}">{{ t | capitalize }}{% if t != "all" %} <span class="dim">{{ counts.get(t, 0) }}</span>{% endif %}</a>
+    {% endfor %}
+  </div>
+</div>
+
+{% for ug in games %}
+<div class="card" id="u{{ ug.id }}">
+  <div class="card-head">
+    <div>
+      <h3 style="margin: 0">{{ ug.vod.streamer.display_name }} · {{ m.time(ug.started_at) }}</h3>
+      <div class="dim small">
+        #{{ ug.id }} · seen for {{ (ug.game_seen_s / 60) | round | int }}+ min ({{ ug.readings }} clock readings) ·
+        <a href="{{ twitch_link(ug.vod_id, ug.zero_s - 30) }}" target="_blank" rel="noopener">watch on Twitch at {{ ug.zero_s | hms }}</a>
+      </div>
+    </div>
+    <div class="actions">
+      {{ m.badge(ug.status) }}
+      {% if ug.status != "open" %}
+        <form method="post" action="/unknown/{{ ug.id }}/reopen" class="inline"><button class="btn btn-sm">Reopen</button></form>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if ug.screenshots %}
+  <div class="shots">
+    {% for path in ug.screenshots %}<img src="{{ path | media }}" alt="" loading="lazy" data-zoom title="{{ path.rsplit('_', 1)[-1] | replace('.jpg', '') }}">{% endfor %}
+  </div>
+  <p class="dim small" style="margin-top: 6px">Loading screen (everyone's names, unless streamer mode hides them), 1:30 and 10:00 in: the name over the champion and in the chat. Click to enlarge.</p>
+  {% endif %}
+
+  {% if ug.notes %}<p>{{ ug.notes }}</p>{% endif %}
+  {% if ug.match_id %}<p class="dim small">Match {{ ug.match_id }}{% if ug.account %} on {{ ug.account.riot_id }}{% endif %}</p>{% endif %}
+
+  {% if ug.status == "open" %}
+  <div class="form-row" style="margin-top: 10px; justify-content: space-between">
+    <form method="post" action="/unknown/{{ ug.id }}/guess" class="form-row">
+      <label class="field"><span>Name seen on stream</span><input name="name" required placeholder="e.g. FREEDOMFIGHTER28"></label>
+      <label class="field"><span>Tag (optional)</span><input name="tag" placeholder="common tags if empty" style="width: 170px"></label>
+      <button class="btn btn-primary">Find the account</button>
+    </form>
+    <form method="post" action="/unknown/{{ ug.id }}/ignore" class="form-row">
+      <label class="field"><span>Not theirs?</span><input name="note" placeholder="why, e.g. a replay" style="width: 190px"></label>
+      <button class="btn">Ignore</button>
+    </form>
+  </div>
+  {% endif %}
+</div>
+{% else %}
+<div class="card empty">No {{ status if status != "all" }} unknown games.</div>
+{% endfor %}
+{% endblock %}

@@ -89,6 +89,10 @@ class TwitchClient:
     def __exit__(self, *exc: object) -> None:
         self.close()
 
+    def check(self) -> None:
+        """Get a token: raises TwitchAuthError if Twitch refuses the app credentials."""
+        self._access_token()
+
     def _access_token(self) -> str:
         if self._token and self._clock() < self._token_expires - 60:
             return self._token

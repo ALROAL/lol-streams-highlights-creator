@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <div class="dim small"><a href="/db">Database</a> /</div>
+    <h1><code style="font-size: 20px">{{ name }}</code></h1>
+  </div>
+  <form method="get" class="form-row">
+    <input type="hidden" name="sort" value="{{ sort }}">
+    <input type="hidden" name="desc" value="{{ 'true' if desc else 'false' }}">
+    <select name="col">
+      {% for c, big, type in columns %}<option {{ "selected" if c == col }}>{{ c }}</option>{% endfor %}
+    </select>
+    <input type="search" name="q" value="{{ q }}" placeholder="contains…">
+    <button class="btn">Filter</button>
+    {% if q %}<a class="btn btn-ghost" href="/db/{{ name }}">Clear</a>{% endif %}
+  </form>
+</div>
+
+<div class="card tight">
+  <div class="table-wrap">
+  <table>
+    <thead><tr>
+      {% for c, big, type in columns %}
+        <th title="{{ type }}">
+          <a href="{{ query(request, sort=c, desc=('false' if sort == c and desc else 'true'), page=None) }}">{{ c }}{% if sort == c %} {{ "↓" if desc else "↑" }}{% endif %}</a>
+        </th>
+      {% endfor %}
+    </tr></thead>
+    <tbody>
+    {% for row in rows %}
+      <tr class="row-link" data-href="/db/{{ name }}/row?{% for k in pk %}{{ k }}={{ row[k] | urlencode }}{{ '&' if not loop.last }}{% endfor %}">
+        {% for c, big, type in columns %}
+          {% set v = row[c] %}
+          {% if v is none %}<td><span class="null">null</span></td>
+          {% elif big %}<td><div class="cell-json" title="{{ row[c ~ '__len'] }} characters">{{ v }}{% if row[c ~ "__len"] and row[c ~ "__len"] > v | length %}…{% endif %}</div></td>
+          {% else %}<td><div class="cell" title="{{ v }}">{{ v }}</div></td>{% endif %}
+        {% endfor %}
+      </tr>
+    {% else %}
+      <tr><td colspan="{{ columns | length }}" class="empty">No rows.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {{ m.pager(request, page, pages, total) }}
+</div>
+{% endblock %}

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <div class="dim small"><a href="/db">Database</a> / <a href="/db/{{ name }}">{{ name }}</a> /</div>
+    <h1>Row</h1>
+  </div>
+</div>
+<div class="card">
+  <dl class="kv">
+  {% for f in fields %}
+    <dt><code>{{ f.name }}</code></dt>
+    <dd>
+      {% if f.value is none %}<span class="null">null</span>
+      {% elif f.big %}
+        <details {{ "open" if (f.text | length) < 4000 }}>
+          <summary class="dim small" style="cursor: pointer">{{ "{:,}".format(f.text | length) }} characters</summary>
+          <pre class="log" style="max-height: 520px">{{ f.text }}</pre>
+        </details>
+      {% elif f.fk %}
+        <a href="/db/{{ f.fk.column.table.name }}/row?{{ f.fk.column.name }}={{ f.value | urlencode }}">{{ f.value }}</a>
+      {% else %}{{ f.value }}{% endif %}
+    </dd>
+  {% endfor %}
+  </dl>
+</div>
+{% endblock %}

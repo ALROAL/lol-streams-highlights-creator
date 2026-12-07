@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Streamers</h1>
+    <div class="sub">Accounts stay <em>candidates</em> until three of their games match the streamer's in-game clock, then they're confirmed on their own. Rejected accounts aren't synced.</div>
+  </div>
+  <form method="post" action="/streamers" class="form-row">
+    <label class="field"><span>Twitch login</span><input name="login" required placeholder="e.g. thebausffs" pattern="[A-Za-z0-9_]{1,25}"></label>
+    <label class="field"><span>Name on videos</span><input name="name" placeholder="e.g. Baus"></label>
+    <button class="btn btn-primary">Add streamer</button>
+  </form>
+</div>
+
+{% for s in streamers %}
+<div class="card" id="s{{ s.id }}">
+  <div class="card-head">
+    <form method="post" action="/streamers/{{ s.id }}" class="form-row">
+      <h3 style="margin: 0 8px 0 0"><a href="https://www.twitch.tv/{{ s.twitch_login }}" target="_blank" rel="noopener">{{ s.twitch_login }}</a></h3>
+      <label class="field"><span>Name on videos</span><input name="name" value="{{ s.display_name }}" style="width: 170px"></label>
+      <label class="check"><input type="checkbox" name="active" value="true" {{ "checked" if s.active }}> Active</label>
+      <button class="btn btn-sm">Save</button>
+    </form>
+    <div class="actions small">
+      <a href="/games?streamer={{ s.twitch_login }}">games</a> ·
+      <a href="/broadcasts?streamer={{ s.twitch_login }}">broadcasts</a> ·
+      <a href="/videos?review=all&streamer={{ s.twitch_login }}">videos</a>
+    </div>
+  </div>
+
+  {% if s.accounts %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Riot ID</th><th>Region</th><th>Source</th><th class="num">Games</th><th class="num">On stream</th><th>Last sync</th><th>Status and notes</th></tr></thead>
+    <tbody>
+    {% for a in s.accounts | sort(attribute="id") %}
+      <tr>
+        <td class="nowrap"><strong>{{ a.game_name }}</strong><span class="dim">#{{ a.tag_line }}</span></td>
+        <td>{{ a.platform }}</td>
+        <td class="dim">{{ a.source }}</td>
+        <td class="num"><a href="/games?q={{ a.game_name | urlencode }}">{{ games.get(a.id, 0) }}</a></td>
+        <td class="num">{{ on_stream.get(a.id, 0) }}</td>
+        <td class="nowrap">{{ m.time(a.last_synced_at, "ago") }}</td>
+        <td>
+          <form method="post" action="/accounts/{{ a.id }}" class="form-row" style="gap: 8px; flex-wrap: nowrap; align-items: flex-start">
+            <select name="status">
+              {% for st in statuses %}<option value="{{ st.value }}" {{ "selected" if a.status == st }}>{{ st.value }}</option>{% endfor %}
+            </select>
+            <textarea name="notes" rows="{{ [(a.notes or '').count('\n') + 1 + (a.notes or '') | length // 55, 4] | min }}" placeholder="notes" style="flex: 1; min-width: 260px; padding: 6px 10px; font-size: 13px">{{ a.notes or '' }}</textarea>
+            <button class="btn btn-sm">Save</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<div class="empty">No accounts yet.</div>{% endif %}
+
+  <form method="post" action="/streamers/{{ s.id }}/accounts" class="form-row" style="margin-top: 14px">
+    <label class="field"><span>Riot ID</span><input name="riot_id" required placeholder="Name#TAG" style="width: 200px"></label>
+    <label class="field"><span>Status</span>
+      <select name="status">{% for st in statuses %}<option value="{{ st.value }}">{{ st.value }}</option>{% endfor %}</select>
+    </label>
+    <label class="field"><span>Found on</span>
+      <select name="source">{% for so in sources %}<option value="{{ so.value }}">{{ so.value }}</option>{% endfor %}</select>
+    </label>
+    <label class="field"><span>Notes</span><input name="notes" placeholder="optional" style="width: 240px"></label>
+    <button class="btn">Add account</button>
+  </form>
+</div>
+{% else %}
+<div class="card empty">No streamers yet. Add one above, or load <code>config/streamers.toml</code> from <a href="/jobs">Jobs</a>.</div>
+{% endfor %}
+{% endblock %}

@@ -14,6 +14,7 @@ from rich.table import Table
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+from highlights import progress as job_progress
 from highlights.config import get_settings
 from highlights.db import session_scope
 from highlights.ddragon import DataDragon
@@ -88,6 +89,7 @@ def main(verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False) -> N
     logging.getLogger("httpx").setLevel(logging.INFO if verbose else logging.WARNING)
     for noisy in ("httpcore", "PIL"):  # their debug output is per request / per PNG chunk
         logging.getLogger(noisy).setLevel(logging.INFO)
+    job_progress.exit_on_sigterm()
 
 
 def riot_client() -> RiotClient:
@@ -99,7 +101,7 @@ def riot_client() -> RiotClient:
             account_cluster=s.riot_account_cluster,
         )
     except AuthError:
-        fail("RIOT_API_KEY is not set. Put it in .env.")
+        fail("No Riot API key: set RIOT_API_KEY in .env or the key in the panel's settings.")
 
 
 def fail(message: str) -> None:
@@ -287,7 +289,11 @@ def account_guess(
             )
             return
         if ug is None:
-            console.print(f'Link one with: highlights account add {login} "Name#TAG"')
+            console.print(
+                "Link one on the Streamers page."
+                if job_progress.in_job()
+                else f'Link one with: highlights account add {login} "Name#TAG"'
+            )
         else:
             console.print(
                 "None of these played that game. Most players pick their own tag: look the "
@@ -344,7 +350,9 @@ def twitch_client() -> TwitchClient | None:
     try:
         return TwitchClient(s.twitch_client_id, s.twitch_client_secret.get_secret_value())
     except TwitchAuthError:
-        console.print("[yellow]No Twitch credentials in .env: skipping broadcasts.[/yellow]")
+        console.print(
+            "[yellow]No Twitch credentials (.env or settings): skipping broadcasts.[/yellow]"
+        )
         return None
 
 
@@ -380,7 +388,8 @@ def sync(
                     select(Streamer).where(Streamer.active).order_by(Streamer.twitch_login)
                 )
             )
-        for s in streamers:
+        for i, s in enumerate(streamers):
+            job_progress.report(s.twitch_login, i, len(streamers))
             console.rule(s.twitch_login)
             for account in tracked_accounts(session, s):
                 report = sync_account(session, client, account, settings, since=since)
@@ -461,7 +470,8 @@ def download(
         if dry_run:
             return
 
-        for pg in pgs:
+        for n, pg in enumerate(pgs, start=1):
+            label = f"{pg.match_id} ({n}/{len(pgs)})"
             columns = (
                 TextColumn("{task.description}"),
                 BarColumn(),
@@ -472,8 +482,11 @@ def download(
             with Progress(*columns, console=console, transient=True) as progress:
                 task = progress.add_task(pg.match_id, total=None, size="")
 
-                def on_progress(done: int, total: int, nbytes: int, task=task, progress=progress):
+                def on_progress(
+                    done: int, total: int, nbytes: int, task=task, progress=progress, label=label
+                ):
                     progress.update(task, completed=done, total=total, size=size(nbytes))
+                    job_progress.report(f"Downloading {label}: {size(nbytes)}", done, total)
 
                 started = datetime.now(UTC)
                 d = download_game(session, pg, reader, settings, on_progress)
@@ -532,7 +545,9 @@ def render(
         if dry_run:
             return
 
-        for pg in pgs:
+        for n, pg in enumerate(pgs, start=1):
+            label = f"{pg.match_id} ({n}/{len(pgs)})"
+            job_progress.report(f"Planning the clips of {label}", 0, None)
             columns = (
                 TextColumn("{task.description}"),
                 BarColumn(),
@@ -543,7 +558,12 @@ def render(
                 task = progress.add_task(f"{pg.match_id} planning", total=None, done="")
 
                 def on_progress(
-                    done: float, total: float, task=task, progress=progress, match_id=pg.match_id
+                    done: float,
+                    total: float,
+                    task=task,
+                    progress=progress,
+                    match_id=pg.match_id,
+                    label=label,
                 ):
                     progress.update(
                         task,
@@ -552,6 +572,7 @@ def render(
                         total=total,
                         done=f"{hms(done)} / {hms(total)}",
                     )
+                    job_progress.report(f"Encoding {label}", done, total)
 
                 r = render_game(session, pg, settings, dd, on_progress)
             if r.error:
@@ -642,7 +663,8 @@ def discover(
                     select(Streamer).where(Streamer.active).order_by(Streamer.twitch_login)
                 )
             )
-        for s in streamers:
+        for i, s in enumerate(streamers):
+            job_progress.report(s.twitch_login, i, len(streamers))
             console.rule(s.twitch_login)
             report = discover_streamer(session, client, reader, s, since, settings, step, rescan)
             console.print(
@@ -727,6 +749,26 @@ def unknown_ignore(
             ug.status = UnknownStatus.IGNORED
             ug.notes = note or ug.notes
             console.print(f"Ignoring unknown game {i}.")
+
+
+@app.command("worker")
+def worker() -> None:
+    """Run the admin panel's jobs (and the schedule) until stopped."""
+    from highlights.worker import run_worker
+
+    run_worker()
+
+
+@app.command("web")
+def web(
+    host: Annotated[str, typer.Option(help="Address to listen on")] = "127.0.0.1",
+    port: int = 8000,
+    reload: Annotated[bool, typer.Option(help="Restart when the code changes")] = False,
+) -> None:
+    """Serve the admin panel."""
+    import uvicorn
+
+    uvicorn.run("highlights.web.app:app", host=host, port=port, reload=reload)
 
 
 @app.command("vods")

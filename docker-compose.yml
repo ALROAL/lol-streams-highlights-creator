@@ -1,5 +1,23 @@
 name: lol-highlights
 
+# What the web, worker and app services share: the image, settings and folders.
+x-app: &app
+  image: lol-highlights-app
+  build:
+    context: .
+    target: dev
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-highlights}:${POSTGRES_PASSWORD:-highlights}@db:5432/${POSTGRES_DB:-highlights}
+  volumes:
+    - ./src:/app/src
+    - ./config:/app/config
+    - ./assets:/app/assets
+    - ./data:/data
+  depends_on:
+    db:
+      condition: service_healthy
+
 services:
   db:
     image: postgres:18
@@ -18,22 +36,36 @@ services:
       timeout: 3s
       retries: 10
 
-  # Runs commands: docker compose run --rm app highlights sync
-  app:
-    build:
-      context: .
-      target: dev
-    env_file: .env
+  # The admin panel: http://localhost:8000. Migrates the database when it starts and
+  # restarts itself when the code changes.
+  web:
+    <<: *app
+    restart: unless-stopped
+    command:
+      - sh
+      - -c
+      - >-
+        highlights db upgrade && exec uvicorn highlights.web.app:app
+        --host 0.0.0.0 --port 8000 --reload --reload-dir /app/src
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-highlights}:${POSTGRES_PASSWORD:-highlights}@db:5432/${POSTGRES_DB:-highlights}
-    volumes:
-      - ./src:/app/src
-      - ./config:/app/config
-      - ./assets:/app/assets
-      - ./data:/data
-    depends_on:
-      db:
-        condition: service_healthy
+      WATCHFILES_FORCE_POLLING: "true" # file events don't reach the container from Windows
+    ports:
+      - "127.0.0.1:8000:8000" # reachable from this machine only
+
+  # Runs the jobs started from the panel, and the schedule. Each job is a new
+  # `highlights ...` process, so code changes apply to the next job; restart the worker
+  # (docker compose restart worker) only after changing the worker itself.
+  worker:
+    <<: *app
+    restart: unless-stopped
+    command: highlights worker
+    stop_grace_period: 30s # time for running jobs to stop cleanly
+
+  # One-off commands: docker compose run --rm app highlights sync
+  app:
+    <<: *app
+    profiles: [cli]
 
 volumes:
   pgdata:

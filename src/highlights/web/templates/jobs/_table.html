@@ -1,0 +1,26 @@
+{% import "macros.html" as m %}
+{% if jobs %}
+<div class="table-wrap">
+<table>
+  <thead><tr><th>#</th><th>Command</th><th>Status</th><th>Progress</th><th>Queued</th><th class="num">Took</th></tr></thead>
+  <tbody>
+  {% for job in jobs %}
+    <tr class="row-link" data-href="/jobs/{{ job.id }}">
+      <td class="dim">{{ job.id }}</td>
+      <td>
+        <a href="/jobs/{{ job.id }}"><code>{{ job.args | join(" ") | replace("-- ", "") }}</code></a>
+        {% if job.source == "schedule" %}<span class="badge b-gold">scheduled</span>{% endif %}
+        {% if job.after_id and job.status == "queued" %}<span class="dim small">after #{{ job.after_id }}</span>{% endif %}
+      </td>
+      <td>{{ m.badge(job.status) }}{% if job.cancel_requested and job.status == "running" %} <span class="dim small">stopping</span>{% endif %}</td>
+      <td style="min-width: 160px">{{ m.job_progress(job) }}</td>
+      <td class="nowrap">{{ m.time(job.created_at, "ago") }}</td>
+      <td class="num">{{ job.duration_s | hms }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<div class="empty">No jobs yet.</div>
+{% endif %}

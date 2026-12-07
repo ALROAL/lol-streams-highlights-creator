@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Settings</h1>
+    <div class="sub">Values saved here override <code>.env</code>. Jobs started from now on use them; the schedule picks them up within a minute.</div>
+  </div>
+  <div class="actions small">
+    {% for g in groups %}<a href="#{{ g.slug }}">{{ g.name }}</a>{{ " · " if not loop.last }}{% endfor %}
+  </div>
+</div>
+
+{% for g in groups %}
+<form class="card" method="post" action="/settings/{{ g.slug }}" id="{{ g.slug }}" autocomplete="off">
+  <div class="card-head">
+    <h2>{{ g.name }}</h2>
+    {% if g.name == "Riot API" or g.name == "Twitch" %}
+      <button type="button" class="btn btn-sm btn-ghost" hx-get="/status/checks?fresh=1" hx-target="#check-{{ g.slug }}" hx-swap="innerHTML">Test the keys</button>
+    {% endif %}
+  </div>
+  {% if g.name == "Riot API" or g.name == "Twitch" %}<div id="check-{{ g.slug }}"></div>{% endif %}
+
+  {% for f in g.fields %}
+  <div class="setting">
+    <div>
+      <div class="name">{{ f.label }}</div>
+      <div class="help">{{ f.help }}</div>
+      <div class="src">
+        {% if f.env_only %}<span class="badge">.env only</span>
+        {% elif f.source == "panel" %}
+          <span class="badge b-gold">saved here</span> <span class="dim small">{{ m.time(f.saved_at, "ago") }}</span>
+          <button class="btn btn-sm btn-ghost" formaction="/settings/reset/{{ f.name }}" formnovalidate title="Use the .env value: {{ f.env_value }}">Reset</button>
+        {% elif f.source == ".env" %}<span class="badge">from .env</span>
+        {% else %}<span class="badge">default</span>{% endif %}
+      </div>
+    </div>
+    <div>
+      {% if f.env_only %}
+        <code>{{ f.shown }}</code>
+      {% elif f.kind == "secret" %}
+        <input type="password" name="{{ f.name }}" placeholder="{{ f.shown }} — type to replace" autocomplete="new-password">
+        {% if f.source == "panel" %}<label class="check small dim" style="margin-top: 6px"><input type="checkbox" name="clear_{{ f.name }}" value="1"> use the .env value instead</label>{% endif %}
+      {% elif f.kind == "bool" %}
+        <label class="check"><input type="checkbox" name="{{ f.name }}" value="1" {{ "checked" if f.value }}> On</label>
+      {% elif f.kind == "multi" %}
+        <div class="multi">
+          {% for c in f.choices %}<label class="check"><input type="checkbox" name="{{ f.name }}" value="{{ c }}" {{ "checked" if c in f.value }}> {{ c }}</label>{% endfor %}
+        </div>
+      {% elif f.kind == "choice" %}
+        <select name="{{ f.name }}">{% for c in f.choices %}<option value="{{ c }}" {{ "selected" if c == f.value }}>{{ c }}</option>{% endfor %}</select>
+      {% elif f.kind in ("int", "float") %}
+        <input type="number" name="{{ f.name }}" value="{{ f.value }}" step="{{ '1' if f.kind == 'int' else 'any' }}" required>
+      {% else %}
+        <input type="text" name="{{ f.name }}" value="{{ f.value }}">
+      {% endif %}
+    </div>
+  </div>
+  {% endfor %}
+
+  {% if g.editable %}
+    <div style="margin-top: 14px"><button class="btn btn-primary">Save {{ g.name | lower }}</button></div>
+  {% else %}
+    <p class="dim small" style="margin-top: 12px">Change these in <code>.env</code> and restart: <code>docker compose up -d</code>.</p>
+  {% endif %}
+</form>
+{% endfor %}
+{% endblock %}

@@ -1,0 +1,12 @@
+{% import "macros.html" as m %}
+{% set g = r.player_game %}
+<a class="video-card" href="/videos/{{ r.id }}">
+  {% if r.thumbnail_path %}<img src="{{ r.thumbnail_path | media(True) }}" alt="" loading="lazy">{% else %}<div class="noimg"></div>{% endif %}
+  <div class="body">
+    <div class="title">{{ r.title or g.match_id }}</div>
+    <div class="meta">
+      <span>{{ m.time(g.match.started_at, "date") }} · {{ r.duration_s | hms or "—" }}</span>
+      {% if r.status != "done" %}{{ m.badge(r.status) }}{% else %}{{ m.badge(r.review_status) }}{% endif %}
+    </div>
+  </div>
+</a>

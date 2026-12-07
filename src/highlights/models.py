@@ -4,6 +4,7 @@ streamers ─< riot_accounts ─< player_games >─ matches
 streamers ─< vods ─< player_games ─ downloads
                          player_games ─ renders (the highlight video)
              vods ─< unknown_games (games on stream no known account explains)
+jobs (commands run by the worker for the admin panel), app_settings (the panel's settings)
 
 A streamer can have many Riot accounts, each on its own platform (euw1, kr, ...).
 A match can involve several tracked accounts, e.g. two streamers in the same game, so each
@@ -75,6 +76,20 @@ class RenderStatus(enum.StrEnum):
     RUNNING = "running"
     DONE = "done"
     FAILED = "failed"
+
+
+class ReviewStatus(enum.StrEnum):
+    PENDING = "pending"  # rendered, not looked at yet
+    APPROVED = "approved"  # ready to upload
+    REJECTED = "rejected"  # not to be uploaded
+
+
+class JobStatus(enum.StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
 
 
 class UnknownStatus(enum.StrEnum):
@@ -315,6 +330,13 @@ class Render(Base):
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    # Review in the admin panel, before upload.
+    review_status: Mapped[ReviewStatus] = mapped_column(
+        _enum(ReviewStatus), default=ReviewStatus.PENDING, server_default=ReviewStatus.PENDING
+    )
+    reviewed_at: Mapped[datetime | None]
+    # Set when the title or description was edited by hand: rendering again keeps them.
+    edited_at: Mapped[datetime | None]
 
     player_game: Mapped[PlayerGame] = relationship(back_populates="render")
 
@@ -353,3 +375,53 @@ class UnknownGame(Base):
     def game_seen_s(self) -> float:
         """How long the game went on at least (in-game time at the last reading)."""
         return self.last_seen_s - self.zero_s
+
+
+class Job(Base):
+    """A command run by the worker for the admin panel: `highlights <args>`."""
+
+    __tablename__ = "jobs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    command: Mapped[str] = mapped_column(String(32))  # "sync", "account guess", ...
+    args: Mapped[list[str]] = mapped_column(JSONB, default=list)  # after `highlights`
+    # Jobs of the same lane run one at a time (e.g. one render at a time).
+    lane: Mapped[str] = mapped_column(String(16))
+    status: Mapped[JobStatus] = mapped_column(_enum(JobStatus), default=JobStatus.QUEUED)
+    source: Mapped[str] = mapped_column(String(16), default="panel")  # panel or schedule
+    # Waits for this job to finish first (steps of a pipeline).
+    after_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"))
+    progress: Mapped[dict[str, Any] | None]  # {"label": ..., "done": n, "total": n}
+    log: Mapped[str] = mapped_column(Text, default="")
+    exit_code: Mapped[int | None]
+    cancel_requested: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    started_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]
+
+    after: Mapped["Job | None"] = relationship(remote_side=[id])
+
+    __table_args__ = (Index(None, "status", "lane"),)
+
+    @property
+    def finished(self) -> bool:
+        return self.status in (JobStatus.DONE, JobStatus.FAILED, JobStatus.CANCELLED)
+
+    @property
+    def duration_s(self) -> float | None:
+        if self.started_at is None:
+            return None
+        return (
+            (self.finished_at or datetime.now(self.started_at.tzinfo)) - self.started_at
+        ).total_seconds()
+
+
+class AppSetting(Base):
+    """A setting saved in the admin panel (overrides .env), or internal state whose key
+    starts with an underscore (the worker's heartbeat)."""
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[Any] = mapped_column(JSONB)
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())

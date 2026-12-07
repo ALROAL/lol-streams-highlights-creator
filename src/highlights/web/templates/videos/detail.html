@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{% set match = pg.match %}
+<div class="page-head">
+  <div>
+    <div class="dim small"><a href="/videos">Videos</a> / {{ pg.account.streamer.display_name }}</div>
+    <h1>{{ r.title or pg.match_id }}</h1>
+    <div class="sub">
+      {{ m.champ(pg.champion, "sm") }} · {{ POSITION_NAMES.get(pg.position, pg.position) }} ·
+      {{ m.kda(pg) }} · {{ m.badge("win" if pg.win else "loss") }} ·
+      {{ m.time(match.started_at) }} · <a href="/games/{{ pg.id }}">game details</a>
+    </div>
+  </div>
+  <div class="actions">
+    {% if r.status == "done" %}
+      {% for status, label, cls in [("approved", "Approve", "btn-ok"), ("rejected", "Reject", "btn-danger"), ("pending", "Back to pending", "")] %}
+        {% if r.review_status != status %}
+        <form method="post" action="/videos/{{ r.id }}/review" class="inline">
+          <input type="hidden" name="status" value="{{ status }}">
+          <button class="btn {{ cls }}">{{ label }}</button>
+        </form>
+        {% endif %}
+      {% endfor %}
+    {% endif %}
+  </div>
+</div>
+
+<div class="grid cols-main">
+  <div>
+    {% if r.status == "done" and exists %}
+      <video class="player" src="{{ r.path | media }}" poster="{{ r.thumbnail_path | media(True) }}" controls preload="metadata"></video>
+    {% elif r.status == "done" %}
+      <div class="card"><span class="red">The video file is missing</span> ({{ r.path }}). Render it again.</div>
+    {% elif r.status == "running" %}
+      <div class="card">Rendering… follow it in <a href="/jobs?show=active">Jobs</a>.</div>
+    {% else %}
+      <div class="card"><span class="red">The render failed:</span> {{ r.error }}</div>
+    {% endif %}
+
+    <form class="card" method="post" action="/videos/{{ r.id }}/text" style="margin-top: 16px">
+      <div class="card-head">
+        <h2>YouTube text</h2>
+        {% if r.edited_at %}<span class="dim small">edited by hand {{ m.time(r.edited_at, "ago") }}: rendering again keeps it</span>{% endif %}
+      </div>
+      <label class="field" style="margin-bottom: 12px">
+        <span>Title</span>
+        <input type="text" name="title" value="{{ r.title }}" data-max="{{ title_max }}" required>
+        <div class="counter"></div>
+      </label>
+      <label class="field">
+        <span>Description</span>
+        <textarea name="description" rows="20" data-max="{{ description_max }}">{{ r.description }}</textarea>
+        <div class="counter"></div>
+      </label>
+      <div class="actions" style="margin-top: 12px">
+        <button class="btn btn-primary">Save</button>
+        <button class="btn" formaction="/videos/{{ r.id }}/text/reset" formnovalidate data-confirm="Replace the title and description with the generated ones?">Make again from the game</button>
+      </div>
+    </form>
+  </div>
+
+  <div>
+    <div class="card">
+      <div class="card-head"><h2>Thumbnail</h2>
+        <form method="post" action="/videos/{{ r.id }}/thumbnail" class="inline"><button class="btn btn-sm">Make again</button></form>
+      </div>
+      {% if r.thumbnail_path %}<img class="thumb" src="{{ r.thumbnail_path | media(True) }}" alt="Thumbnail" data-zoom>{% else %}<div class="empty">None yet.</div>{% endif %}
+    </div>
+
+    {% if r.clips %}
+    <div class="card">
+      <h2>Chapters</h2>
+      <div class="chapters">
+        {% for c in r.clips %}
+          <button type="button" data-seek="{{ c.at if loop.index0 else 0 }}">
+            <span class="t">{{ (c.at if loop.index0 else 0) | hms }}</span><span>{{ c.label }}</span>
+            <span class="dim small" style="margin-left: auto">{{ (c.end - c.start) | hms }}</span>
+          </button>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="card">
+      <h2>File</h2>
+      <dl class="kv">
+        <dt>Review</dt><dd>{{ m.badge(r.review_status) }} {% if r.reviewed_at %}<span class="dim small">{{ m.time(r.reviewed_at, "ago") }}</span>{% endif %}</dd>
+        <dt>Length</dt><dd>{{ r.duration_s | hms or "—" }} · {{ r.clips | length }} clips</dd>
+        <dt>Size</dt><dd>{{ r.size_bytes | size or "—" }}</dd>
+        <dt>Encoded</dt><dd>{% if r.encode_s %}{{ r.encode_s | hms }} ({{ (r.duration_s / r.encode_s) | round(1) }}× real time){% else %}—{% endif %}</dd>
+        <dt>Rendered</dt><dd>{{ m.time(r.finished_at) }}{% if r.attempts > 1 %} <span class="dim small">({{ r.attempts }} attempts)</span>{% endif %}</dd>
+        <dt>Path</dt><dd><code>{{ r.path }}</code></dd>
+      </dl>
+      <div class="actions" style="margin-top: 14px">
+        {% if r.status == "done" and exists %}<a class="btn btn-sm" href="{{ r.path | media }}" download>Download</a>{% endif %}
+        <form method="post" action="/videos/{{ r.id }}/rerender" class="inline" data-confirm="Render this game again?"><button class="btn btn-sm">Render again</button></form>
+        <form method="post" action="/videos/{{ r.id }}/delete" class="inline" data-confirm="Delete the video and its thumbnail?"><button class="btn btn-sm btn-danger">Delete</button></form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

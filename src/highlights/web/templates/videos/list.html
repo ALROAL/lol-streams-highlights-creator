@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Videos</h1>
+    <div class="sub">Watch, fix the text, and approve the videos that should go to YouTube.</div>
+  </div>
+</div>
+
+<div class="filters">
+  <div class="tabs">
+    {% for t in tabs %}
+      <a href="{{ query(request, review=t, status=None, page=None) }}" class="{{ 'active' if review == t and not request.query_params.get('status') }}">
+        {{ t | capitalize }}{% if t != "all" %} <span class="dim">{{ counts.get(t, 0) }}</span>{% endif %}
+      </a>
+    {% endfor %}
+    <a href="{{ query(request, review='all', status='failed', page=None) }}" class="{{ 'active' if request.query_params.get('status') == 'failed' }}">Failed</a>
+  </div>
+  <form method="get" class="form-row" style="margin-left: auto">
+    <input type="hidden" name="review" value="{{ review }}">
+    <select name="streamer" onchange="this.form.submit()">
+      <option value="">All streamers</option>
+      {% for login in logins %}<option {{ "selected" if login == streamer }}>{{ login }}</option>{% endfor %}
+    </select>
+  </form>
+</div>
+
+{% if renders %}
+<div class="video-grid">
+  {% for r in renders %}{% include "videos/_card.html" %}{% endfor %}
+</div>
+{{ m.pager(request, page, pages, total) }}
+{% else %}
+<div class="card empty">
+  No videos here.
+  {% if review == "pending" %}Render downloaded games from <a href="/jobs">Jobs</a>, or look at <a href="{{ query(request, review='all') }}">all videos</a>.{% endif %}
+</div>
+{% endif %}
+{% endblock %}

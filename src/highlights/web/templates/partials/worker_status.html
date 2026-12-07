@@ -1,0 +1,8 @@
+<div>
+  {% if worker.online %}<span class="dot on"></span> Worker running
+  {% else %}<span class="dot off"></span> <span class="red">Worker stopped</span>{% endif %}
+</div>
+{% set running = active.get("running", 0) %}{% set queued = active.get("queued", 0) %}
+{% if running or queued %}
+<div><a href="/jobs">{{ running }} running{% if queued %}, {{ queued }} queued{% endif %}</a></div>
+{% endif %}

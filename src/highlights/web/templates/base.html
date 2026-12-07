@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ title or "Admin" }}{% endblock %} · LoL highlights</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23c8aa6e'/><text x='16' y='22' font-size='16' text-anchor='middle' font-family='sans-serif' font-weight='800' fill='%2315110a'>H</text></svg>">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/htmx.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="logo">H</div>
+      <div>LoL highlights<small>admin panel</small></div>
+    </div>
+    <nav class="nav">
+      {% set path = request.url.path %}
+      {% for href, label in NAV %}
+        {% set active = (href == "/" and path == "/") or (href != "/" and path.startswith(href)) %}
+        <a href="{{ href }}" class="{{ 'active' if active }}">
+          <span>{{ label }}</span>
+          {% if href == "/jobs" %}<span hx-get="/status/jobs-count" hx-trigger="load, every 5s" hx-swap="innerHTML"></span>{% endif %}
+          {% if href == "/youtube" %}<span class="badge">soon</span>{% endif %}
+        </a>
+      {% endfor %}
+    </nav>
+    <div class="sidebar-foot" hx-get="/status/worker" hx-trigger="load, every 10s" hx-swap="innerHTML"></div>
+  </aside>
+  <main class="main">
+    {% block content %}{% endblock %}
+  </main>
+</div>
+<div class="toasts">
+  {% if request.query_params.get("ok") %}<div class="toast">{{ request.query_params.get("ok") }}</div>{% endif %}
+  {% if request.query_params.get("err") %}<div class="toast err">{{ request.query_params.get("err") }}</div>{% endif %}
+</div>
+</body>
+</html>
