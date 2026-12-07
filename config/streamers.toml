@@ -20,6 +20,11 @@ riot_id = "T1 OK GOOD YES#NA1"
 source = "manual"
 notes = "Given by Alex. No ranked games in the week to 2026-12-07."
 
+[[streamers.accounts]]
+riot_id = "FREEDOMFIGHTER28#EUW"
+source = "manual"
+notes = "Given by Alex for the games tyler1 played as FREEDOMFIGHTER28 on 2026-12-04, but its only game in Riot's history is from 2025-01-10 (all regions checked)."
+
 [[streamers]]
 twitch = "lol_nemesis"
 name = "Nemesis"
@@ -34,6 +39,12 @@ notes = "Confirmed by Alex. 25/25 ranked games in the week to 2026-12-07 were in
 riot_id = "LR Nemesis#LRAT"
 source = "web"
 notes = "u.gg profile, EUW. No ranked games since Aug 2026."
+
+[[streamers.accounts]]
+riot_id = "Dzukill#KISS"
+status = "confirmed"
+source = "manual"
+notes = "Given by Alex. Played the two unknown games on 2026-12-03; confirmed by the in-game clock."
 
 [[streamers]]
 twitch = "thebausffs"

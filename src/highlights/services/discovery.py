@@ -45,7 +45,8 @@ SCAN_STEP_S = 180.0  # a clock reading every 3 minutes: 3+ readings in any real 
 SCAN_WORKERS = 4
 ZERO_TOLERANCE_S = 3.0  # readings of one game agree on its 0:00 within this
 START_TOLERANCE_S = 30.0  # an estimated start matches Riot's game start within this
-SEARCH_WINDOW = timedelta(minutes=15)  # Riot match history searched around a start
+SEARCH_WINDOW = timedelta(minutes=15)  # Riot match history searched from before a start
+MAX_GAME_LENGTH = timedelta(hours=2)
 DEFAULT_DELAY_S = 4.0
 LIVE_RESCAN_S = 45 * 60  # a live broadcast's last part is scanned again next time
 LEAGUE = "League of Legends"
@@ -344,11 +345,13 @@ def riot_game_near(
     session: Session, client: RiotClient, puuid: str, platform: str, when: datetime
 ) -> tuple[str, int, datetime] | None:
     """The account's game (any queue) that started at `when`: (match id, queue, start)."""
+    # Riot filters startTime on the game's start but endTime on its *end*, so the window
+    # has to reach past the end of the longest game.
     ids = client.match_ids(
         puuid,
         platform,
         since=when - SEARCH_WINDOW,
-        until=when + SEARCH_WINDOW,
+        until=when + MAX_GAME_LENGTH,
         match_type=None,
         limit=10,
     )
