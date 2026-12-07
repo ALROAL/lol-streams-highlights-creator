@@ -1,0 +1,161 @@
+"""Fetch recent matches for tracked accounts and work out their highlight moments."""
+
+import logging
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from highlights.config import Settings
+from highlights.models import AccountStatus, Match, PlayerGame, RiotAccount
+from highlights.moments import extract_moments, participant_id
+from highlights.regions import platform_for_match_id
+from highlights.riot import RiotClient
+from highlights.scoring import game_score, skip_reason
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class SyncReport:
+    account: str
+    new_matches: int = 0
+    new_games: int = 0
+    timelines: int = 0
+    errors: list[str] = field(default_factory=list)
+
+
+def _ms_to_dt(ms: int) -> datetime:
+    return datetime.fromtimestamp(ms / 1000, UTC)
+
+
+def match_from_details(details: dict) -> Match:
+    info = details["info"]
+    started = _ms_to_dt(info["gameStartTimestamp"])
+    ended = (
+        _ms_to_dt(info["gameEndTimestamp"])
+        if info.get("gameEndTimestamp")
+        else started + timedelta(seconds=info["gameDuration"])
+    )
+    match_id = details["metadata"]["matchId"]
+    return Match(
+        match_id=match_id,
+        platform=platform_for_match_id(match_id),
+        queue_id=info["queueId"],
+        game_version=info["gameVersion"],
+        started_at=started,
+        ended_at=ended,
+        duration_s=info["gameDuration"],
+        details=details,
+    )
+
+
+def player_game_from_details(
+    match: Match, account: RiotAccount, p: dict, settings: Settings
+) -> PlayerGame:
+    return PlayerGame(
+        match=match,
+        account=account,
+        participant_id=p["participantId"],
+        champion=p["championName"],
+        position=p.get("teamPosition") or "",
+        win=p["win"],
+        kills=p["kills"],
+        deaths=p["deaths"],
+        assists=p["assists"],
+        score=game_score(p),
+        skip_reason=skip_reason(
+            match.details,
+            p,
+            min_duration_s=settings.min_game_duration_s,
+            excluded_positions=settings.excluded_positions,
+        ),
+    )
+
+
+def _link_tracked_players(
+    session: Session, match: Match, tracked: dict[str, RiotAccount], settings: Settings
+) -> int:
+    """Create player_games for every tracked account in this match. Returns how many."""
+    have = {pg.account_id for pg in match.players}
+    created = 0
+    for p in match.details["info"]["participants"]:
+        account = tracked.get(p["puuid"])
+        if account is None or account.id in have:
+            continue
+        session.add(player_game_from_details(match, account, p, settings))
+        created += 1
+        _follow_rename(account, match, p)
+    return created
+
+
+def _follow_rename(account: RiotAccount, match: Match, p: dict) -> None:
+    """Riot IDs can change. A game newer than the name we know shows the current one."""
+    name, tag = p.get("riotIdGameName"), p.get("riotIdTagline")
+    if not (name and tag) or match.started_at <= account.name_seen_at:
+        return
+    if (name, tag) != (account.game_name, account.tag_line):
+        log.info("%s is now %s#%s", account.riot_id, name, tag)
+        account.game_name, account.tag_line = name, tag
+    account.name_seen_at = match.started_at
+
+
+def wants_moments(pg: PlayerGame, settings: Settings) -> bool:
+    return pg.moments is None and pg.skip_reason is None and pg.score >= settings.min_score
+
+
+def sync_account(
+    session: Session,
+    client: RiotClient,
+    account: RiotAccount,
+    settings: Settings,
+    *,
+    since: datetime | None = None,
+) -> SyncReport:
+    report = SyncReport(account.riot_id)
+    since = since or datetime.now(UTC) - timedelta(days=settings.sync_lookback_days)
+    tracked = {
+        a.puuid: a
+        for a in session.scalars(
+            select(RiotAccount).where(RiotAccount.status != AccountStatus.REJECTED)
+        )
+    }
+
+    ids = client.match_ids(
+        account.puuid, account.platform, since=since, match_type=settings.match_type
+    )
+    log.info("%s: %d matches since %s", account.riot_id, len(ids), since.date())
+
+    for match_id in reversed(ids):  # oldest first
+        match = session.get(Match, match_id)
+        if match is None:
+            match = match_from_details(client.match(match_id))
+            session.add(match)
+            report.new_matches += 1
+        report.new_games += _link_tracked_players(session, match, tracked, settings)
+        session.commit()  # keep progress if a later request fails
+
+    pending = session.scalars(
+        select(PlayerGame)
+        .join(Match)
+        .where(PlayerGame.account_id == account.id, Match.started_at >= since)
+        .order_by(Match.started_at)
+    )
+    for pg in pending:
+        if not wants_moments(pg, settings):
+            continue
+        match = pg.match
+        if match.timeline is None:
+            match.timeline = client.timeline(match.match_id)
+            report.timelines += 1
+        try:
+            pid = participant_id(match.timeline, account.puuid)
+            pg.moments = [m.to_dict() for m in extract_moments(match.timeline, pid)]
+        except (KeyError, LookupError) as exc:
+            report.errors.append(f"{match.match_id}: {exc}")
+        session.commit()
+
+    account.last_synced_at = datetime.now(UTC)
+    session.commit()
+    return report

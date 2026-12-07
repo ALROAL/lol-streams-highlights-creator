@@ -1,0 +1,41 @@
+name: lol-highlights
+
+services:
+  db:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-highlights}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-highlights}
+      POSTGRES_DB: ${POSTGRES_DB:-highlights}
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/10-test-db.sql:ro
+    ports:
+      - "127.0.0.1:5432:5432" # reachable from this machine only
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Runs commands: docker compose run --rm app highlights sync
+  app:
+    build:
+      context: .
+      target: dev
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-highlights}:${POSTGRES_PASSWORD:-highlights}@db:5432/${POSTGRES_DB:-highlights}
+      TEST_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-highlights}:${POSTGRES_PASSWORD:-highlights}@db:5432/highlights_test
+    volumes:
+      - ./src:/app/src
+      - ./tests:/app/tests
+      - ./config:/app/config
+      - ./data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:

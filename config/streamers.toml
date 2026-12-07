@@ -1,0 +1,44 @@
+# Streamers to track and the Riot accounts they are known to play on.
+# Load with: highlights seed config/streamers.toml  (safe to run again)
+#
+# status: candidate (default) until their games line up with the streamer's recordings,
+#         then confirmed. Use rejected for accounts that turn out not to be theirs.
+# source: manual, web (found on a stats site) or stream (spotted on their stream).
+# The region is looked up from Riot; set platform = "euw1" etc. only to override it.
+
+[[streamers]]
+twitch = "loltyler1"
+name = "tyler1"
+# No account found yet. Add one when it shows up on stream:
+#   highlights account add loltyler1 "Name#TAG" --source stream
+
+[[streamers]]
+twitch = "lol_nemesis"
+name = "Nemesis"
+
+[[streamers.accounts]]
+riot_id = "Mr Ascendant#EUW"
+status = "confirmed"
+source = "manual"
+notes = "Confirmed by Alex. 25/25 ranked games in the week to 2026-12-07 were inside his broadcasts."
+
+[[streamers.accounts]]
+riot_id = "LR Nemesis#LRAT"
+source = "web"
+notes = "u.gg profile, EUW. No ranked games since Aug 2026."
+
+[[streamers]]
+twitch = "thebausffs"
+name = "Thebausffs"
+
+[[streamers.accounts]]
+riot_id = "Thebausffs#COOL"
+status = "confirmed"
+source = "web"
+notes = "u.gg profile. 25/25 ranked games in the week to 2026-12-07 were inside his broadcasts."
+
+[[streamers.accounts]]
+riot_id = "Thebausffs#BTC"
+status = "rejected"
+source = "web"
+notes = "u.gg profile. 0/60 games since 2026-10-09 were on stream: off-stream account or not his."

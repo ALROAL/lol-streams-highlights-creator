@@ -6,3 +6,17 @@
 __pycache__/
 *.py[cod]
 *$py.class
+# Secrets and local config
+.env
+*.pickle
+token*.json
+client_secret*.json
+
+# Data produced by the pipeline
+/data/
+/database/
+
+# Tooling
+.venv/
+.pytest_cache/
+.ruff_cache/

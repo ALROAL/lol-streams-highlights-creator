@@ -1,0 +1,6 @@
+# Files run inside Linux containers: keep LF line endings.
+* text=auto eol=lf
+*.mp4 binary
+*.ttf binary
+*.PNG binary
+*.png binary

@@ -1,41 +1,27 @@
-FROM python:3.10.7
+# syntax=docker/dockerfile:1
 
+FROM python:3.13-slim AS base
+COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /uvx /bin/
+ENV PYTHONUNBUFFERED=1 \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    PATH="/opt/venv/bin:$PATH" \
+    DATA_DIR=/data
+WORKDIR /app
+# Phase 2 adds ffmpeg and tesseract here.
+
+# Dependencies first, so code changes don't reinstall them.
+FROM base AS runtime
+COPY pyproject.toml uv.lock README.md ./
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --no-install-project
 COPY src ./src
-COPY templates ./templates
-COPY database ./database
+COPY config ./config
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev
+CMD ["highlights", "--help"]
 
-#Install tesseract
-RUN apt-get update && apt-get install -y libleptonica-dev
-RUN apt-get update -y
-RUN apt-get install automake
-RUN apt-get install -y pkg-config
-RUN apt-get install -y libsdl-pango-dev
-RUN apt-get install -y libicu-dev
-RUN apt-get install -y libcairo2-dev
-RUN apt-get install bc
-RUN wget https://github.com/tesseract-ocr/tesseract/archive/5.2.0.zip && unzip 5.2.0.zip
-RUN cd tesseract-5.2.0 && ./autogen.sh && ./configure && make && make install && ldconfig && make training && make training-install
-RUN wget https://github.com/tesseract-ocr/tessdata_best/raw/main/eng.traineddata
-RUN mv -v eng.traineddata /usr/local/share/tessdata/
-
-COPY requirements.txt .
-RUN pip install -r requirements.txt
-
-#To solve CV2 problems
-RUN apt-get update && apt-get install -y python3-opencv
-RUN pip install opencv-python==4.6.0.66
-
-# install google chrome
-RUN wget -q -O - https://dl-ssl.google.com/linux/linux_signing_key.pub | apt-key add -
-RUN sh -c 'echo "deb [arch=amd64] http://dl.google.com/linux/chrome/deb/ stable main" >> /etc/apt/sources.list.d/google-chrome.list'
-RUN apt-get -y update
-RUN apt-get install -y google-chrome-stable
-
-# set display port to avoid crash
-ENV DISPLAY=:99
-
-COPY main.py .
-COPY credentials.py .
-
-ENTRYPOINT ["python", "-u"]
-CMD ["./main.py"]
+# Adds pytest and ruff. docker compose uses this one and mounts src/ for live edits.
+FROM runtime AS dev
+COPY tests ./tests
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked
