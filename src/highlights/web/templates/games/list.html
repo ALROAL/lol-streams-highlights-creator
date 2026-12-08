@@ -6,6 +6,17 @@
     <h1>Games</h1>
     <div class="sub">Every game of the tracked accounts, newest first{% if vod %}, in broadcast <code>{{ vod }}</code> (<a href="{{ query(request, vod=None) }}">all</a>){% endif %}. Tick games to make their videos, whatever their score.</div>
   </div>
+  {# Shows up once games are ticked. #}
+  <div class="pick-slot">
+    <form id="make-form" method="post" action="/games/make" class="pick-bar" aria-live="polite">
+      <div>
+        <div class="pick-title" id="pick-count"></div>
+        <div class="pick-detail" id="pick-detail"></div>
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm" id="pick-clear">Clear</button>
+      <button class="btn btn-primary" id="make-btn">Make the video</button>
+    </form>
+  </div>
 </div>
 
 <div class="filters">
@@ -71,19 +82,22 @@
 {% endif %}
 </div>
 
-{# Shows up once games are ticked. #}
-<form id="make-form" method="post" action="/games/make" class="pick-bar" aria-live="polite">
-  <div>
-    <div class="pick-title" id="pick-count"></div>
-    <div class="pick-detail" id="pick-detail"></div>
-  </div>
-  <button type="button" class="btn btn-ghost btn-sm" id="pick-clear">Clear</button>
-  <button class="btn btn-primary" id="make-btn">Make the video</button>
-</form>
 <script>
 (() => {
   const form = document.getElementById("make-form");
+  const slot = form.parentElement;
   const all = document.getElementById("pick-all");
+  // Scrolled past the header: the bar stays at the top of the window, where it was.
+  const place = () => {
+    form.style.right = form.classList.contains("stuck")
+      ? `${document.documentElement.clientWidth - slot.getBoundingClientRect().right}px`
+      : "";
+  };
+  new IntersectionObserver(([entry]) => {
+    form.classList.toggle("stuck", !entry.isIntersecting && entry.boundingClientRect.top < 0);
+    place();
+  }).observe(slot);
+  addEventListener("resize", place);
   const boxes = () => [...document.querySelectorAll('input[name="ids"][form="make-form"]')];
   const update = () => {
     const list = boxes();
@@ -96,7 +110,6 @@
       all.indeterminate = n > 0 && n < list.length;
     }
     form.classList.toggle("open", n > 0);
-    document.body.classList.toggle("picking", n > 0);
     if (!n) return;
     document.getElementById("pick-count").textContent = `${n} game${n > 1 ? "s" : ""} picked`;
     document.getElementById("pick-detail").textContent =
