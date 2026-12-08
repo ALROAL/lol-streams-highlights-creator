@@ -16,7 +16,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from highlights.config import get_settings, parse_times
+from highlights.config import get_settings
 from highlights.models import (
     Job,
     JobStatus,
@@ -205,10 +205,7 @@ def youtube_page(request: Request, session: SessionDep, sort: str = "published")
         )
         for cmd in ("youtube upload", "youtube stats")
     }
-    try:
-        times = ", ".join(t.strftime("%H:%M") for t in parse_times(settings.youtube_publish_times))
-    except ValueError:
-        times = settings.youtube_publish_times
+    times = yt.Schedule.from_settings(settings).summary()
     analytics_views = sum(d.views or 0 for v in live for d in v.days)
     totals = Group("All")
     for v in live:

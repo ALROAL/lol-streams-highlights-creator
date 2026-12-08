@@ -2,7 +2,8 @@
 how they do.
 
 Uploads: approving a video queues it with a publish time (by default the next free one of
-the YouTube settings: private until then, then YouTube makes it public). The upload job
+the YouTube settings, which has its own times for weekdays, weekends and holidays; the
+best videos wait for a weekend: private until then, then YouTube makes it public). The upload job
 sends it in resumable chunks, so a job that stops leaves the next one to carry on, then
 sets the thumbnail and adds the video to the streamer's playlist.
 
@@ -15,7 +16,9 @@ Statistics (the youtube stats job):
 """
 
 import logging
+import math
 import time as clock
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -26,7 +29,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, selectinload
 
 from highlights import progress
-from highlights.config import Settings, parse_times
+from highlights.config import Holidays, Settings, Slot, parse_holidays, parse_slots
 from highlights.ddragon import DataDragon
 from highlights.models import (
     Job,
@@ -60,6 +63,10 @@ LANGUAGE = "en"
 PACIFIC = ZoneInfo("America/Los_Angeles")  # YouTube's days and quota run on Pacific time
 SLOT_LEAD = timedelta(hours=1)  # a new publish time is at least this far ahead
 MIN_LEAD = timedelta(minutes=20)  # closer than this when the upload starts: the next one
+EXTRA_AFTER = timedelta(days=1)  # extra times are used when the next regular one is further
+BEST_WAIT = timedelta(days=7)  # how long one of the best videos may wait for a weekend
+SCORE_WINDOW = timedelta(days=60)  # the best videos: compared with this period's videos...
+MIN_SCORES = 8  # ...if there are at least this many
 THUMBNAIL_MAX = 2 * 1024 * 1024
 TAGS_MAX = 450  # YouTube allows 500 characters of tags in all
 SAVE_EVERY_S = 10.0  # how often the upload's progress is saved
@@ -167,18 +174,103 @@ def lost_access(session: Session, account: YouTubeAccount, exc: Exception) -> No
 # -- publish times ---------------------------------------------------------------------
 
 
-def next_slot(
-    taken: set[datetime], after: datetime, times: list, tz: ZoneInfo, days: int = 400
-) -> datetime:
-    """The first publish time at or after `after` that no other video has."""
-    day = after.astimezone(tz).date()
-    for _ in range(days):
-        for t in times:
-            slot = datetime.combine(day, t, tzinfo=tz).astimezone(UTC)
-            if slot >= after and slot not in taken:
-                return slot
-        day += timedelta(days=1)
-    raise ValueError("No free publish time in the next year")
+@dataclass(frozen=True)
+class Schedule:
+    """When videos go public: publish times for weekdays, weekends and holidays."""
+
+    weekdays: list[Slot]
+    weekends: list[Slot]
+    holidays: list[Slot]
+    holiday_days: Holidays
+    tz: ZoneInfo
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> "Schedule":
+        return cls(
+            parse_slots(settings.youtube_times_weekdays),
+            parse_slots(settings.youtube_times_weekends),
+            parse_slots(settings.youtube_times_holidays),
+            parse_holidays(settings.youtube_holidays),
+            ZoneInfo(settings.youtube_timezone),
+        )
+
+    def kind(self, day: date) -> str:
+        if day in self.holiday_days:
+            return "holiday"
+        return "weekend" if day.weekday() >= 5 else "weekday"
+
+    def slots(self, after: datetime, days: int = 400) -> Iterator[tuple[datetime, bool, str]]:
+        """(publish time in UTC, extra, kind of day) from `after` on, in order."""
+        day = after.astimezone(self.tz).date()
+        for _ in range(days):
+            kind = self.kind(day)
+            times = {"holiday": self.holidays, "weekend": self.weekends}.get(kind, self.weekdays)
+            for slot in times:
+                at = datetime.combine(day, slot.at, tzinfo=self.tz).astimezone(UTC)
+                if at >= after:
+                    yield at, slot.extra, kind
+            day += timedelta(days=1)
+
+    def summary(self) -> str:
+        """ "weekdays 5 to 7 a day, weekends 7, holidays 7"."""
+
+        def count(slots: list[Slot]) -> str:
+            regular = sum(not s.extra for s in slots)
+            return str(regular) if regular == len(slots) else f"{regular} to {len(slots)}"
+
+        return (
+            f"weekdays {count(self.weekdays)} a day, weekends {count(self.weekends)}, "
+            f"holidays {count(self.holidays)}"
+        )
+
+
+def _first_free(
+    slots: Iterator[tuple[datetime, bool, str]],
+    taken: set[datetime],
+    ok: Callable[[datetime, bool, str], bool],
+) -> datetime | None:
+    return next((at for at, extra, kind in slots if at not in taken and ok(at, extra, kind)), None)
+
+
+def next_slot(taken: set[datetime], after: datetime, schedule: Schedule) -> datetime:
+    """The first free publish time at or after `after`. Extra times count only while
+    videos are waiting: when the next free regular time is more than a day away."""
+    regular = _first_free(schedule.slots(after), taken, lambda at, extra, kind: not extra)
+    if regular is None or regular - after > EXTRA_AFTER:
+        extra = _first_free(schedule.slots(after), taken, lambda at, extra, kind: extra)
+        if extra is not None and (regular is None or extra < regular):
+            return extra
+    if regular is None:
+        raise ValueError("No free publish time in the next year")
+    return regular
+
+
+def weekend_slot(taken: set[datetime], after: datetime, schedule: Schedule) -> datetime | None:
+    """The first free weekend or holiday time within a week, if there's one."""
+    return _first_free(
+        schedule.slots(after, days=BEST_WAIT.days + 1),
+        taken,
+        lambda at, extra, kind: kind != "weekday" and not extra and at - after <= BEST_WAIT,
+    )
+
+
+def standout(session: Session, render: Render, settings: Settings) -> bool:
+    """Whether the video's game is among the best of the last 60 days' videos, by score."""
+    share = settings.youtube_weekend_best
+    if share <= 0:
+        return False
+    scores = sorted(
+        session.scalars(
+            select(PlayerGame.score)
+            .join(Render, Render.player_game_id == PlayerGame.id)
+            .where(Render.status == RenderStatus.DONE, Render.finished_at >= now() - SCORE_WINDOW)
+        ),
+        reverse=True,
+    )
+    if len(scores) < MIN_SCORES:
+        return False
+    cut = scores[max(0, math.ceil(len(scores) * share / 100) - 1)]
+    return render.player_game.score >= cut
 
 
 def taken_slots(session: Session, but: YouTubeVideo | None = None) -> set[datetime]:
@@ -193,14 +285,20 @@ def taken_slots(session: Session, but: YouTubeVideo | None = None) -> set[dateti
 
 
 def plan_privacy(
-    session: Session, settings: Settings, video: YouTubeVideo | None = None
+    session: Session, settings: Settings, render: Render, video: YouTubeVideo | None = None
 ) -> tuple[str, datetime | None]:
-    """The privacy to ask for, and the publish time of a scheduled upload."""
+    """The privacy to ask for, and the publish time of a scheduled upload: the next free
+    one, or the next weekend or holiday one for the best videos."""
     if settings.youtube_privacy != "scheduled":
         return settings.youtube_privacy, None
-    times = parse_times(settings.youtube_publish_times)
-    tz = ZoneInfo(settings.youtube_timezone)
-    return "private", next_slot(taken_slots(session, video), now() + SLOT_LEAD, times, tz)
+    schedule = Schedule.from_settings(settings)
+    taken = taken_slots(session, video)
+    after = now() + SLOT_LEAD
+    if standout(session, render, settings):
+        at = weekend_slot(taken, after, schedule)
+        if at is not None:
+            return "private", at
+    return "private", next_slot(taken, after, schedule)
 
 
 # -- queueing --------------------------------------------------------------------------
@@ -219,7 +317,7 @@ def queue_upload(
             v.status = UploadStatus.QUEUED
             v.error = None
         return v
-    privacy, publish_at = plan_privacy(session, settings)
+    privacy, publish_at = plan_privacy(session, settings, render)
     v = YouTubeVideo(
         render=render,
         channel_id=account.channel_id,
@@ -412,7 +510,7 @@ def _prepare(
     if settings.youtube_privacy != "scheduled":
         v.privacy, v.publish_at = settings.youtube_privacy, None
     elif v.publish_at is None or v.publish_at < now() + MIN_LEAD:
-        v.privacy, v.publish_at = plan_privacy(session, settings, v)
+        v.privacy, v.publish_at = plan_privacy(session, settings, r, v)
     v.size_bytes, v.sent_bytes = size, 0
     v.session_url = None
     v.session_url = client.start_upload(upload_metadata(v, r.player_game.match.started_at), size)

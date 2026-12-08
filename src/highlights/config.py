@@ -8,10 +8,11 @@ database address, the panel password) can only be set in `.env`.
 
 import logging
 import re
-from datetime import time
+from dataclasses import dataclass
+from datetime import date, time
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from pydantic import Field, SecretStr, ValidationError, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -32,22 +33,80 @@ POSITIONS = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"]
 X264_PRESETS = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower"]
 PIPELINE_STEPS = ["sync", "discover", "download", "render", "youtube upload", "youtube stats"]
 PRIVACY = ["scheduled", "public", "unlisted", "private"]
-TIME_RE = re.compile(r"([01]?\d|2[0-3]):([0-5]\d)")
+SLOT_RE = re.compile(r"(\()?([01]?\d|2[0-3]):([0-5]\d)(\))?")
+DAY_RE = re.compile(r"(?:(\d{4})-)?(\d{1,2})-(\d{1,2})")
 
 
-def parse_times(text: str) -> list[time]:
-    """ "15:00, 21:30" -> [15:00, 21:30], sorted, without repeats."""
-    found: set[time] = set()
+class Slot(NamedTuple):
+    at: time
+    extra: bool  # only used when videos are waiting
+
+
+def parse_slots(text: str) -> list[Slot]:
+    """ "09:00, (09:45), 12:00" -> publish times, sorted, without repeats. A time in
+    brackets is an extra one."""
+    found: dict[time, bool] = {}
     for part in re.split(r"[,;\s]+", text.strip()):
         if not part:
             continue
-        m = TIME_RE.fullmatch(part)
-        if not m:
-            raise ValueError(f"{part!r} isn't a time like 18:00")
-        found.add(time(int(m[1]), int(m[2])))
-    if not found:
-        raise ValueError("give at least one time, like 18:00")
-    return sorted(found)
+        m = SLOT_RE.fullmatch(part)
+        if not m or bool(m[1]) != bool(m[4]):
+            raise ValueError(f"{part!r} isn't a time like 18:00 or (18:45)")
+        found[time(int(m[2]), int(m[3]))] = bool(m[1])
+    if not any(not extra for extra in found.values()):
+        raise ValueError("give at least one time without brackets, like 18:00")
+    return [Slot(at, extra) for at, extra in sorted(found.items())]
+
+
+def format_slots(slots: list[Slot]) -> str:
+    return ", ".join(f"({s.at:%H:%M})" if s.extra else f"{s.at:%H:%M}" for s in slots)
+
+
+def thanksgiving(year: int) -> date:
+    """The fourth Thursday of November (in the US)."""
+    first = date(year, 11, 1)
+    return date(year, 11, 1 + (3 - first.weekday()) % 7 + 21)
+
+
+@dataclass(frozen=True)
+class Holidays:
+    every_year: frozenset[tuple[int, int]]  # (month, day)
+    once: frozenset[date]
+    thanksgiving: bool
+
+    def __contains__(self, day: date) -> bool:
+        return (
+            (day.month, day.day) in self.every_year
+            or day in self.once
+            or (self.thanksgiving and day == thanksgiving(day.year))
+        )
+
+
+def parse_holidays(text: str) -> Holidays:
+    """ "12-25, 01-01, 2026-11-08, thanksgiving": MM-DD every year, YYYY-MM-DD once."""
+    every_year: set[tuple[int, int]] = set()
+    once: set[date] = set()
+    thanks = False
+    for part in re.split(r"[,;\s]+", text.strip()):
+        if not part:
+            continue
+        if part.lower() == "thanksgiving":
+            thanks = True
+            continue
+        m = DAY_RE.fullmatch(part)
+        try:
+            if not m:
+                raise ValueError
+            day = date(int(m[1] or 2000), int(m[2]), int(m[3]))  # 2000: Feb 29 exists
+        except ValueError:
+            raise ValueError(
+                f"{part!r} isn't a day like 12-25 (every year) or 2026-11-08 (once)"
+            ) from None
+        if m[1]:
+            once.add(day)
+        else:
+            every_year.add((day.month, day.day))
+    return Holidays(frozenset(every_year), frozenset(once), thanks)
 
 
 INTRO_STYLES = ["moment+card", "card", "file", "none"]
@@ -198,16 +257,44 @@ class Settings(BaseSettings):
         "hand in YouTube Studio.",
         extra={"choices": PRIVACY},
     )
-    youtube_publish_times: str = _field(
-        "15:00, 18:00, 21:00",
+    youtube_times_weekdays: str = _field(
+        "09:00, (09:45), 12:00, 15:00, 18:00, (18:45), 21:00",
         "YouTube",
-        'Publish times of scheduled uploads, one video each, every day (e.g. "18:00" for one '
-        "a day). 15:00 to 21:00 UTC is afternoon and evening in Europe, midday in America.",
+        "Publish times from Monday to Friday, one video each. Times in brackets are extra: "
+        "used only while videos are waiting (when the next free time without brackets is more "
+        "than a day away), so a day gets 5 videos, or 7 when there are plenty.",
+    )
+    youtube_times_weekends: str = _field(
+        "08:00, 09:00, 11:00, 13:00, 14:00, 17:00, 20:00",
+        "YouTube",
+        "Publish times on Saturday and Sunday (brackets: extra, as above).",
+    )
+    youtube_times_holidays: str = _field(
+        "08:00, 09:00, 12:00, 15:00, 17:00, 19:00, 21:00",
+        "YouTube",
+        "Publish times on the holidays and event days below (brackets: extra, as above).",
+    )
+    youtube_holidays: str = _field(
+        "12-24, 12-25, 12-31, 01-01, thanksgiving",
+        "YouTube",
+        "Holidays and big gaming days, which use the holiday times: MM-DD every year, "
+        "YYYY-MM-DD once (e.g. a Worlds final), thanksgiving for the fourth Thursday of "
+        "November.",
+    )
+    youtube_weekend_best: int = _field(
+        25,
+        "YouTube",
+        "The best videos are saved for the weekend: a video whose game score is in the top "
+        "this % of the last 60 days' videos takes the next free weekend or holiday time, if "
+        "there's one within a week. 0 = off.",
+        ge=0,
+        le=100,
     )
     youtube_timezone: str = _field(
         "UTC",
         "YouTube",
-        "Time zone of the publish times, e.g. Europe/Madrid or America/New_York.",
+        "Time zone of the publish times and of the days (when a weekend starts), e.g. UTC, "
+        "Europe/Madrid or America/New_York.",
     )
     youtube_auto_upload: bool = _field(
         True,
@@ -246,10 +333,16 @@ class Settings(BaseSettings):
                 raise ValueError(f"{', '.join(map(repr, wrong))} isn't one of {', '.join(choices)}")
         return value
 
-    @field_validator("youtube_publish_times")
+    @field_validator("youtube_times_weekdays", "youtube_times_weekends", "youtube_times_holidays")
     @classmethod
     def _times(cls, value: str) -> str:
-        return ", ".join(t.strftime("%H:%M") for t in parse_times(value))
+        return format_slots(parse_slots(value))
+
+    @field_validator("youtube_holidays")
+    @classmethod
+    def _holidays(cls, value: str) -> str:
+        parse_holidays(value)
+        return ", ".join(p for p in re.split(r"[,;\s]+", value.strip()) if p)
 
     @field_validator("youtube_timezone")
     @classmethod

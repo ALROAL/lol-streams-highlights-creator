@@ -129,8 +129,17 @@ Then:
 
 - **Uploads.** Approving a video queues its upload (Settings → YouTube → Upload on
   approval). By default it goes up private and YouTube makes it public at the next free
-  publish time (15:00, 18:00 and 21:00 UTC, one video each). The other choices are public
-  right away, unlisted or private. Uploads are resumable: if a job stops, the next one
+  publish time, one video each (UTC; all of it in Settings → YouTube):
+  - weekdays: 09:00, 12:00, 15:00, 18:00 and 21:00, plus 09:45 and 18:45 while videos are
+    waiting (when the next free one of the five is more than a day away);
+  - weekends: 08:00, 09:00, 11:00, 13:00, 14:00, 17:00 and 20:00;
+  - holidays and big gaming days (Dec 24, 25 and 31, Jan 1 and US Thanksgiving by default;
+    add one-off days like a Worlds final): 08:00, 09:00, 12:00, 15:00, 17:00, 19:00 and
+    21:00.
+
+  The best videos are saved for the weekend: one whose game score is in the top 25% of the
+  last 60 days' videos takes the next free weekend or holiday time, if there's one within a
+  week. The other choices are public right away, unlisted or private. Uploads are resumable: if a job stops, the next one
   carries on where it stopped. Each video gets its thumbnail (custom thumbnails need a
   verified channel: youtube.com/verify), tags and the Gaming category. It also goes in its
   streamer's playlist ("tyler1 Stream Highlights"), which is made when missing. After you

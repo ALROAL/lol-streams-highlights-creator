@@ -7,7 +7,7 @@
     <div class="sub">
       {% if account %}
         Uploading to <strong>{{ account.title }}</strong> ·
-        {% if settings.youtube_privacy == "scheduled" %}scheduled at {{ times }} ({{ settings.youtube_timezone }}){% else %}{{ settings.youtube_privacy }} uploads{% endif %}
+        {% if settings.youtube_privacy == "scheduled" %}scheduled: {{ times }} ({{ settings.youtube_timezone }}){% else %}{{ settings.youtube_privacy }} uploads{% endif %}
         · <a href="/settings#youtube">settings</a>
       {% elif configured %}
         The app is set up: connect the channel to upload and read its statistics.
