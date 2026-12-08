@@ -714,6 +714,9 @@ class TitleCard(Card):
 # -- end card --------------------------------------------------------------------------
 
 
+LOGO_SIZE = 176  # the channel's picture on the end card
+
+
 def _thousands(n: float) -> str:
     return f"{round(n):,}"
 
@@ -724,7 +727,7 @@ class EndCard(Card):
         # The champion on the right, as on the title card; the numbers over the shade.
         self.back = Backdrop(info.splash, centering=(0.7, 0.38), darkness=0.8, zoom=1.08)
         self.air = Atmosphere(seed, motes=150)
-        self.shade = _shade_left(strength=200, reach=0.7, bottom=120)
+        self.shade = _shade_left(strength=200, reach=0.7, bottom=190)
         self.brackets = _brackets(HEX)
         f = fonts
         color = HEX if info.win else HOT
@@ -766,11 +769,23 @@ class EndCard(Card):
         )
         self.spells = [_slot(p, 56, HEX, pad=8) for p in info.spells[:2]]
 
-        self.logo = _round_icon(info.logo, 76, SHIMMER, ring_width=3) if info.logo else None
-        self.thanks = _text("THANKS FOR WATCHING", _font(str(f.bold), 40), WHITE, spacing=4)
+        # The channel signing off, bottom right: its picture, big, and the thanks beside it.
+        self.logo = _round_icon(info.logo, LOGO_SIZE, HOT, ring_width=4) if info.logo else None
+        thanks_font = _font(str(f.bold), 52)
+        self.thanks = [
+            _text(line, thanks_font, WHITE, glow=HOT, radius=12, strength=1.2, spacing=3)
+            for line in ("THANKS FOR", "WATCHING")
+        ]
         self.thanks_sub = _text(
-            "LIKE  //  SUBSCRIBE  //  SHIMMER ADDICT", self.small_font, MUTED, spacing=3
+            "LIKE  //  SUBSCRIBE",
+            _font(str(f.mono), 24),
+            MUTED,
+            glow=VOID,
+            radius=10,
+            strength=2.2,
+            spacing=3,
         )
+        self.thanks_width = max(layer.width - 2 * pad for layer, pad in self.thanks)
 
     def _stat(
         self, img, label: str, value: str, x: float, y: float, alpha: float, sub: str = ""
@@ -852,16 +867,20 @@ class EndCard(Card):
             _put(img, slot, (x - 8, by + 34 - 8 + i * 0), a)
             x += 56 + 12
 
-        # The channel, signing off.
-        k = _ease(_ramp(t, 1.8, 0.5))
-        x = M
+        # The channel signing off, bottom right, sliding in from the edge.
+        k = _ease(_ramp(t, 1.5, 0.6))
+        slide = 60 * (1 - k)
+        x = W - M - self.thanks_width + slide
+        y = H - 100 - LOGO_SIZE  # the picture's top
         if self.logo:
-            _put(img, self.logo, (x - 12, H - 152 - 12), k)
-            x += 76 + 26
-        layer, pad = self.thanks
-        _put(img, layer, (x - pad, H - 150 - pad), k)
+            x -= LOGO_SIZE + 36
+            _put(img, self.logo, (x - 12, y - 12), k)
+            x += LOGO_SIZE + 36
+        ty = y + 2
+        for i, (layer, pad) in enumerate(self.thanks):
+            _put(img, layer, (x - pad, ty + i * 60 - pad), k)
         layer, pad = self.thanks_sub
-        _put(img, layer, (x - pad, H - 98 - pad), k)
+        _put(img, layer, (x + 2 - pad, ty + 138 - pad), k)
 
         frame = np.asarray(img.convert("RGB"))
         frame = self.air.glitch(frame, _glitch_amount(t, T + 10, spikes=(3.4, 6.3)))
