@@ -15,6 +15,7 @@ from highlights.config import get_settings
 from highlights.ddragon import BASE as DDRAGON
 from highlights.ddragon import DataDragon
 from highlights.services.discovery import queue_name, twitch_link
+from highlights.web.charts import compact
 
 HERE = Path(__file__).parent
 
@@ -141,7 +142,9 @@ def query(request: Request, **changes: Any) -> str:
 
 
 env = templates.env
-env.filters.update(hms=hms, size=size, iso=iso, pretty_json=pretty_json, media=media)
+env.filters.update(
+    hms=hms, size=size, iso=iso, pretty_json=pretty_json, media=media, compact=compact
+)
 env.globals.update(
     NAV=NAV,
     POSITION_NAMES=POSITION_NAMES,

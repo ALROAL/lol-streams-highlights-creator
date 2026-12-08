@@ -38,7 +38,7 @@
     {% for label, n, href in funnel %}
       <a class="stat" href="{{ href }}"><div class="n">{{ n }}</div><div class="l">{{ label }}</div></a>
     {% endfor %}
-    <a class="stat" href="/youtube"><div class="n dim">—</div><div class="l">Uploaded (phase 5)</div></a>
+    <a class="stat" href="/youtube"><div class="n">{{ on_youtube }}</div><div class="l">On YouTube</div></a>
   </div>
 </div>
 
@@ -72,6 +72,16 @@
           {% if worker.online %}<span class="green">● Running</span>{% if worker.running %} · {{ worker.running | length }} job{{ "s" if worker.running | length != 1 }}{% endif %}
           {% elif worker.seen %}<span class="red">● Stopped</span> <span class="dim small">last seen {{ m.time(worker.seen, "ago") }}</span>
           {% else %}<span class="red">● Never started</span>{% endif %}
+        </dd>
+      </dl>
+      <dl class="kv" style="margin-top: 6px">
+        <dt>YouTube</dt>
+        <dd>
+          {% if yt_account and yt_account.auth_error %}<a class="red" href="/youtube">● Connect again</a>
+          {% elif yt_account %}<span class="green">●</span> <a href="/youtube">{{ yt_account.title }}</a>
+          {% else %}<a class="amber" href="/youtube">● Not connected</a>{% endif %}
+          {% if uploads_queued %}<span class="dim small"> · {{ uploads_queued }} to upload</span>{% endif %}
+          {% if uploads_failed %}<a class="red small" href="/youtube"> · {{ uploads_failed }} failed</a>{% endif %}
         </dd>
       </dl>
       <div hx-get="/status/checks" hx-trigger="load" hx-swap="outerHTML">

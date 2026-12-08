@@ -7,6 +7,8 @@ database address, the panel password) can only be set in `.env`.
 """
 
 import logging
+import re
+from datetime import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -16,10 +18,38 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 log = logging.getLogger(__name__)
 
-GROUPS = ["Riot API", "Twitch", "Choosing games", "Downloads", "Rendering", "Automation", "Panel"]
+GROUPS = [
+    "Riot API",
+    "Twitch",
+    "Choosing games",
+    "Downloads",
+    "Rendering",
+    "YouTube",
+    "Automation",
+    "Panel",
+]
 POSITIONS = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"]
 X264_PRESETS = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower"]
-PIPELINE_STEPS = ["sync", "discover", "download", "render"]
+PIPELINE_STEPS = ["sync", "discover", "download", "render", "youtube upload", "youtube stats"]
+PRIVACY = ["scheduled", "public", "unlisted", "private"]
+TIME_RE = re.compile(r"([01]?\d|2[0-3]):([0-5]\d)")
+
+
+def parse_times(text: str) -> list[time]:
+    """ "15:00, 21:30" -> [15:00, 21:30], sorted, without repeats."""
+    found: set[time] = set()
+    for part in re.split(r"[,;\s]+", text.strip()):
+        if not part:
+            continue
+        m = TIME_RE.fullmatch(part)
+        if not m:
+            raise ValueError(f"{part!r} isn't a time like 18:00")
+        found.add(time(int(m[1]), int(m[2])))
+    if not found:
+        raise ValueError("give at least one time, like 18:00")
+    return sorted(found)
+
+
 INTRO_STYLES = ["moment+card", "card", "file", "none"]
 OUTRO_STYLES = ["card", "file", "none"]
 
@@ -150,6 +180,48 @@ class Settings(BaseSettings):
         20, "Rendering", "x264 quality: lower is better and bigger (18-23 is usual).", ge=0, le=51
     )
 
+    youtube_client_id: str = _field(
+        "",
+        "YouTube",
+        "OAuth client of type Web application, from console.cloud.google.com (the YouTube "
+        "page lists the steps and the redirect URI to give it). Then connect the channel on "
+        "the YouTube page.",
+    )
+    youtube_client_secret: SecretStr = _field(
+        SecretStr(""), "YouTube", "The OAuth client's secret."
+    )
+    youtube_privacy: str = _field(
+        "scheduled",
+        "YouTube",
+        "How uploads go up. scheduled: private until the next free publish time below, then "
+        "YouTube makes them public. public: right away. unlisted or private: to publish by "
+        "hand in YouTube Studio.",
+        extra={"choices": PRIVACY},
+    )
+    youtube_publish_times: str = _field(
+        "15:00, 18:00, 21:00",
+        "YouTube",
+        'Publish times of scheduled uploads, one video each, every day (e.g. "18:00" for one '
+        "a day). 15:00 to 21:00 UTC is afternoon and evening in Europe, midday in America.",
+    )
+    youtube_timezone: str = _field(
+        "UTC",
+        "YouTube",
+        "Time zone of the publish times, e.g. Europe/Madrid or America/New_York.",
+    )
+    youtube_auto_upload: bool = _field(
+        True,
+        "YouTube",
+        "Approving a video queues its upload (once a channel is connected). Off: upload from "
+        "the YouTube page, or with the youtube upload step of the schedule.",
+    )
+    youtube_playlists: bool = _field(
+        True,
+        "YouTube",
+        'Add each video to its streamer\'s playlist ("tyler1 Stream Highlights"), made when '
+        "missing.",
+    )
+
     schedule_hours: float = _field(
         0,
         "Automation",
@@ -157,7 +229,7 @@ class Settings(BaseSettings):
         ge=0,
     )
     schedule_steps: list[str] = _field(
-        ["sync", "download", "render"],
+        ["sync", "download", "render", "youtube upload", "youtube stats"],
         "Automation",
         "What a scheduled run does, in this order.",
         extra={"choices": PIPELINE_STEPS},
@@ -173,6 +245,22 @@ class Settings(BaseSettings):
             if wrong:
                 raise ValueError(f"{', '.join(map(repr, wrong))} isn't one of {', '.join(choices)}")
         return value
+
+    @field_validator("youtube_publish_times")
+    @classmethod
+    def _times(cls, value: str) -> str:
+        return ", ".join(t.strftime("%H:%M") for t in parse_times(value))
+
+    @field_validator("youtube_timezone")
+    @classmethod
+    def _timezone(cls, value: str) -> str:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        try:
+            ZoneInfo(value.strip())
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError(f"{value!r} isn't a time zone like Europe/Madrid") from None
+        return value.strip()
 
 
 def field_info(name: str) -> dict[str, Any]:

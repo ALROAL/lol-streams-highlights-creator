@@ -4,38 +4,284 @@
 <div class="page-head">
   <div>
     <h1>YouTube</h1>
-    <div class="sub">Not connected yet: the channel link, uploads and analytics come in phase 5.</div>
+    <div class="sub">
+      {% if account %}
+        Uploading to <strong>{{ account.title }}</strong> ·
+        {% if settings.youtube_privacy == "scheduled" %}scheduled at {{ times }} ({{ settings.youtube_timezone }}){% else %}{{ settings.youtube_privacy }} uploads{% endif %}
+        · <a href="/settings#youtube">settings</a>
+      {% elif configured %}
+        The app is set up: connect the channel to upload and read its statistics.
+      {% else %}
+        Set up a Google Cloud app once, then connect the channel.
+      {% endif %}
+    </div>
   </div>
-  <button class="btn" disabled title="Phase 5">Connect a channel</button>
+  <div class="actions">
+    {% if account and not account.auth_error %}
+      {% if ready %}
+      <form method="post" action="/youtube/upload-all" class="inline" data-confirm="Queue the {{ ready | length }} approved video(s) for upload?">
+        <button class="btn btn-primary">Upload {{ ready | length }} approved</button>
+      </form>
+      {% endif %}
+      <form method="post" action="/youtube/stats" class="inline">
+        <button class="btn" {{ "disabled" if stats_job }}>{{ "Reading statistics…" if stats_job else "Refresh statistics" }}</button>
+      </form>
+    {% endif %}
+    {% if configured %}
+      <form method="post" action="/youtube/connect" class="inline">
+        <button class="btn {{ 'btn-primary' if not account or account.auth_error }}">{{ "Connect again" if account else "Connect a channel" }}</button>
+      </form>
+    {% endif %}
+  </div>
 </div>
 
-<div class="grid cols-2">
-  <div class="card">
-    <h2>Coming in phase 5</h2>
-    <dl class="kv">
-      <dt>Channel</dt><dd>Sign in with Google once; the panel keeps the access to upload and read statistics.</dd>
-      <dt>Uploads</dt><dd>Approved videos go up with their title, description, chapters and thumbnail, on a schedule (e.g. a few a day), private or scheduled first if you like.</dd>
-      <dt>Analytics</dt><dd>Per video: views, watch time, average view duration, click-through rate on the thumbnail, likes and subscribers gained. Compared by streamer, champion, length and thumbnail style.</dd>
-      <dt>Feedback</dt><dd>Use what does well (length, kinds of clips, thumbnails) to tune the settings.</dd>
-    </dl>
+{% if account and account.auth_error %}
+<div class="card" style="border-color: var(--red)">
+  <strong class="red">YouTube refused the saved access.</strong> {{ account.auth_error }}
+  <p class="dim small" style="margin: 6px 0 0">If this happens every week, the Google Cloud app is still in "Testing": publish it (step 2 below).</p>
+</div>
+{% endif %}
+
+{% if not account %}
+<div class="card">
+  <h2>Set up (once)</h2>
+  <ol class="steps">
+    <li>At <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">console.cloud.google.com</a>, make a project, then turn on these three APIs in <em>APIs &amp; Services → Library</em>:
+      <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a>,
+      <a href="https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com" target="_blank" rel="noopener">YouTube Analytics API</a> and
+      <a href="https://console.cloud.google.com/apis/library/youtubereporting.googleapis.com" target="_blank" rel="noopener">YouTube Reporting API</a>.</li>
+    <li>In <a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noopener">Google Auth Platform</a>: get started with an app name and your email, audience <em>External</em>. Then in <em>Audience</em>, press <strong>Publish app</strong> (In production). Left in Testing, Google drops the access every 7 days. Google doesn't need to verify an app only you use: it shows an "unverified app" warning when you connect (Advanced → continue).</li>
+    <li>In <em>Clients</em>, create a client of type <strong>Web application</strong>, with this <em>Authorized redirect URI</em>:
+      <div class="copy-row"><code id="redirect-uri">{{ redirect_uri }}</code></div>
+      <span class="dim small">Open the panel at the same address when you connect: Google treats localhost and 127.0.0.1 as different addresses.</span></li>
+    <li>Paste the client id and secret in <a href="/settings#youtube">Settings → YouTube</a>{% if configured %} <span class="green">(done)</span>{% endif %}, then <strong>Connect a channel</strong> above and pick the Shimmer Addict channel.</li>
+  </ol>
+</div>
+{% endif %}
+
+{% if account %}
+<div class="card channel">
+  {% if account.thumbnail_url %}<img src="{{ account.thumbnail_url }}" alt="" class="channel-avatar">{% endif %}
+  <div class="channel-name">
+    <div class="title">{{ account.title }}</div>
+    <div class="dim small">
+      {% if account.handle %}<a href="https://www.youtube.com/{{ account.handle }}" target="_blank" rel="noopener">{{ account.handle }}</a> · {% endif %}
+      <a href="https://studio.youtube.com/channel/{{ account.channel_id }}" target="_blank" rel="noopener">Studio</a> ·
+      connected {{ m.time(account.connected_at, "ago") }}
+      {% if account.stats_at %} · statistics read {{ m.time(account.stats_at, "ago") }}{% endif %}
+    </div>
   </div>
-  <div class="card">
-    <h2>Ready to upload</h2>
-    {% if approved %}
-      <table>
+  <div class="stats channel-stats">
+    <div class="stat"><div class="n">{{ "hidden" if account.subscriber_count is none else "{:,}".format(account.subscriber_count) }}</div><div class="l">Subscribers</div></div>
+    <div class="stat"><div class="n">{{ "{:,}".format(account.view_count or 0) }}</div><div class="l">Channel views</div></div>
+    <div class="stat"><div class="n">{{ account.video_count or 0 }}</div><div class="l">Videos</div></div>
+    <div class="stat"><div class="n">{{ (totals.minutes / 60) | round(1) }}</div><div class="l">Watch hours (ours)</div></div>
+  </div>
+  <form method="post" action="/youtube/disconnect" class="inline" data-confirm="Disconnect {{ account.title }}? The panel forgets the access (and Google withdraws it); videos and statistics stay.">
+    <button class="btn btn-sm btn-ghost btn-danger">Disconnect</button>
+  </form>
+</div>
+{% endif %}
+
+{% if queue or ready or scheduled %}
+<div class="grid cols-2">
+  <div class="card tight">
+    <div class="card-head" style="padding: 14px 18px 0">
+      <h2>Upload queue</h2>
+      {% if upload_job %}<a class="small" href="/jobs/{{ upload_job.id }}">job {{ upload_job.id }}: {{ upload_job.status }} →</a>{% endif %}
+    </div>
+    {% if upload_job and upload_job.status == "running" %}<div style="padding: 0 18px 10px">{{ m.job_progress(upload_job) }}</div>{% endif %}
+    {% if queue or ready %}
+    <table>
+      <tbody>
+      {% for v in queue %}
+        <tr>
+          <td>
+            {% if v.render %}<a href="/videos/{{ v.render.id }}">{{ v.title }}</a>{% else %}{{ v.title }}{% endif %}
+            {% if v.error %}<div class="red small">{{ v.error }}</div>{% endif %}
+          </td>
+          <td class="nowrap">
+            {{ m.badge(v.status) }}
+            {% if v.status == "uploading" and v.size_bytes %}<span class="dim small">{{ (100 * v.sent_bytes / v.size_bytes) | round | int }}%</span>{% endif %}
+          </td>
+          <td class="nowrap small">{% if v.publish_at %}public {{ m.time(v.publish_at) }}{% else %}<span class="dim">{{ v.privacy }}</span>{% endif %}</td>
+          <td class="nowrap right">
+            {% if v.status == "failed" %}
+              <form method="post" action="/youtube/uploads/{{ v.id }}/retry" class="inline"><button class="btn btn-sm">Retry</button></form>
+            {% endif %}
+            {% if v.status != "uploading" %}
+              <form method="post" action="/youtube/uploads/{{ v.id }}/cancel" class="inline" data-confirm="Don't upload this video?"><button class="btn btn-sm btn-ghost" title="Don't upload">✕</button></form>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      {% for r in ready %}
+        <tr>
+          <td><a href="/videos/{{ r.id }}">{{ r.title }}</a></td>
+          <td class="nowrap">{{ m.badge("approved") }}</td>
+          <td class="nowrap dim small">not queued</td>
+          <td class="nowrap right">
+            {% if account and not account.auth_error %}
+            <form method="post" action="/youtube/upload/{{ r.id }}" class="inline"><button class="btn btn-sm">Upload</button></form>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <div class="empty">Nothing waiting. Approved videos show up here.</div>
+    {% endif %}
+  </div>
+
+  <div class="card tight">
+    <div class="card-head" style="padding: 14px 18px 0"><h2>Scheduled on YouTube</h2></div>
+    {% if scheduled %}
+    <table>
+      <tbody>
+      {% for v in scheduled %}
+        <tr>
+          <td>{% if v.render %}<a href="/videos/{{ v.render.id }}">{{ v.title }}</a>{% else %}{{ v.title }}{% endif %}</td>
+          <td class="nowrap small">public {{ m.time(v.publish_at) }}<br><span class="dim">{{ m.time(v.publish_at, "ago") }}</span></td>
+          <td class="nowrap right"><a class="btn btn-sm btn-ghost" href="{{ v.studio_url }}" target="_blank" rel="noopener">Studio</a></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <div class="empty">Nothing scheduled.</div>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+{% if videos %}
+<div class="card">
+  <div class="card-head">
+    <h2>Views per day</h2>
+    <span class="dim small">{% if last_day %}YouTube Analytics runs 2–3 days behind: up to {{ last_day.strftime("%b %d").upper() }} (Pacific time){% endif %}</span>
+  </div>
+  {% if chart %}
+    <svg class="chart" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="Views per day of the uploaded videos, last {{ chart_days | length }} days">
+      {% for t in chart.y_ticks %}
+        <line class="grid" x1="{{ chart.left }}" x2="{{ chart.right }}" y1="{{ t.pos }}" y2="{{ t.pos }}"></line>
+        <text class="axis" x="{{ chart.left - 8 }}" y="{{ t.pos + 4 }}" text-anchor="end">{{ t.label }}</text>
+      {% endfor %}
+      {% for c in chart.columns %}
+        <g class="mark" tabindex="0" data-tip-value="{{ c.value }}" data-tip-label="{{ c.label }}">
+          <rect class="hit" x="{{ c.x }}" y="0" width="{{ c.w }}" height="{{ chart.base }}"></rect>
+          {% if c.path %}<path class="col" d="{{ c.path }}"></path>{% endif %}
+        </g>
+      {% endfor %}
+      <line class="baseline" x1="{{ chart.left }}" x2="{{ chart.right }}" y1="{{ chart.base }}" y2="{{ chart.base }}"></line>
+      {% if chart.peak %}<text class="value" x="{{ chart.peak_x }}" y="{{ chart.peak.pos }}" text-anchor="middle">{{ chart.peak.label }}</text>{% endif %}
+      {% for t in chart.x_ticks %}<text class="axis" x="{{ t.pos }}" y="{{ chart.height - 6 }}" text-anchor="middle">{{ t.label }}</text>{% endfor %}
+    </svg>
+    <details class="table-view">
+      <summary>As a table</summary>
+      <table><thead><tr><th>Day</th><th class="num">Views</th></tr></thead><tbody>
+        {% for d, n in chart_days | reverse %}<tr><td>{{ d.strftime("%a %b %d").upper() }}</td><td class="num">{{ "{:,}".format(n) }}</td></tr>{% endfor %}
+      </tbody></table>
+    </details>
+  {% else %}
+    <div class="empty">No YouTube Analytics yet: it starts 2–3 days after the first video goes public. Refresh the statistics then.</div>
+  {% endif %}
+</div>
+
+<div class="card tight">
+  <div class="card-head" style="padding: 14px 18px 0">
+    <h2>Uploaded videos</h2>
+    <div class="tabs">
+      {% for key, label in sorts.items() %}<a href="{{ query(request, sort=key) }}" class="{{ 'active' if sort == key }}">{{ label }}</a>{% endfor %}
+    </div>
+  </div>
+  <div class="table-wrap">
+  <table class="yt-table">
+    <thead>
+      <tr>
+        <th>Video</th>
+        <th>On YouTube</th>
+        <th class="num" title="Live count from YouTube">Views</th>
+        <th class="num" title="Views in the first 7 days (videos at least 10 days old)">First 7 days</th>
+        <th class="num" title="Hours watched (YouTube Analytics)">Watch h</th>
+        <th class="num" title="Average view: length and share of the video">Avg view</th>
+        <th class="num" title="Thumbnail click rate, and how many times the thumbnail was shown">Click rate</th>
+        <th class="num">Likes</th>
+        <th class="num" title="Subscribers gained from the video's page">Subs</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for v in videos %}
+      {% set r = v.render %}
+      <tr>
+        <td>
+          <div class="yt-video">
+            {% if r and r.thumbnail_path %}<img src="{{ r.thumbnail_path | media(True) }}" alt="" loading="lazy">{% endif %}
+            <div>
+              {% if r %}<a href="/videos/{{ r.id }}">{{ v.title }}</a>{% else %}{{ v.title }}{% endif %}
+              <div class="dim small">
+                {% if v.published_at %}{{ m.time(v.published_at, "date") }}{% else %}uploaded {{ m.time(v.uploaded_at, "date") }}{% endif %}
+                {% if r %} · {{ r.duration_s | hms }}{% endif %}
+                · <a href="{{ v.url }}" target="_blank" rel="noopener">watch</a> · <a href="{{ v.studio_url }}" target="_blank" rel="noopener">Studio</a>
+              </div>
+            </div>
+          </div>
+        </td>
+        <td class="nowrap">
+          {% if v.yt_status == "missing" %}<span class="badge b-red">gone</span>
+          {% elif v.yt_status in ("rejected", "failed") %}<span class="badge b-red" title="{{ v.yt_problem or '' }}">{{ v.yt_status }}</span>
+          {% elif v.scheduled %}<span class="badge b-blue">scheduled</span>
+          {% elif v.yt_status == "uploaded" %}<span class="badge b-amber" title="YouTube is still processing it">processing</span>
+          {% else %}<span class="badge {{ 'b-green' if v.privacy == 'public' }}">{{ v.privacy }}</span>{% endif %}
+          {% if v.thumbnail_error %}<div class="amber small" title="{{ v.thumbnail_error }}">thumbnail not set</div>{% endif %}
+        </td>
+        <td class="num">{{ "{:,}".format(v.views) if v.views is not none else "—" }}</td>
+        {% set week = first_week(v) %}
+        <td class="num">{{ "{:,}".format(week) if week is not none else "—" }}</td>
+        <td class="num">{{ (v.minutes_watched / 60) | round(1) if v.minutes_watched else "—" }}</td>
+        <td class="num nowrap">{% if v.avg_view_s %}{{ v.avg_view_s | hms }} <span class="dim">· {{ v.avg_view_pct | round | int }}%</span>{% else %}—{% endif %}</td>
+        <td class="num nowrap">{% if v.ctr is not none and v.impressions %}{{ (v.ctr * 100) | round(1) }}% <span class="dim">· {{ v.impressions | compact }}</span>{% else %}—{% endif %}</td>
+        <td class="num">{{ "{:,}".format(v.likes) if v.likes is not none else "—" }}</td>
+        <td class="num">{{ v.subscribers_gained if v.subscribers_gained is not none else "—" }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head">
+    <h2>What does well</h2>
+    <span class="dim small">Sorted by views in the first 7 days, which compares new and old videos fairly.</span>
+  </div>
+  <div class="grid cols-2">
+    {% for name, groups in comparisons %}
+    <div class="table-wrap">
+      <table class="compare">
+        <thead><tr>
+          <th>{{ name }}</th><th class="num">Videos</th><th class="num">Views / video</th><th class="num">First 7 days</th>
+          <th class="num">Avg % viewed</th><th class="num">Click rate</th><th class="num">Subs</th>
+        </tr></thead>
         <tbody>
-        {% for r in approved %}
-          <tr class="row-link" data-href="/videos/{{ r.id }}">
-            <td><a href="/videos/{{ r.id }}">{{ r.title }}</a></td>
-            <td class="num nowrap">{{ r.duration_s | hms }}</td>
-            <td class="nowrap dim small">approved {{ m.time(r.reviewed_at, "ago") }}</td>
+        {% for g in groups %}
+          <tr>
+            <td>{{ g.name }}</td>
+            <td class="num">{{ g.videos }}</td>
+            <td class="num">{{ "{:,.0f}".format(g.per_video) }}</td>
+            <td class="num">{{ "{:,.0f}".format(g.week) if g.week is not none else "—" }}</td>
+            <td class="num">{{ "{:.0f}%".format(g.avg_pct) if g.avg_pct is not none else "—" }}</td>
+            <td class="num">{{ "{:.1f}%".format(g.ctr * 100) if g.ctr is not none else "—" }}</td>
+            <td class="num">{{ g.subs }}</td>
           </tr>
         {% endfor %}
         </tbody>
       </table>
-    {% else %}
-      <div class="empty">No approved videos yet. Approve some in <a href="/videos">Videos</a>.</div>
-    {% endif %}
+    </div>
+    {% endfor %}
   </div>
 </div>
+{% elif account %}
+<div class="card empty">No videos on YouTube yet. Approve some in <a href="/videos">Videos</a>{% if not settings.youtube_auto_upload %}, then upload them from here{% endif %}.</div>
+{% endif %}
 {% endblock %}

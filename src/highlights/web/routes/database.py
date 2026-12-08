@@ -15,8 +15,9 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy import JSON, Text, cast, func, select, text
 from sqlalchemy.dialects.postgresql import JSONB
 
+from highlights.config import get_settings
 from highlights.db import get_engine
-from highlights.models import Base
+from highlights.models import Base, YouTubeAccount
 from highlights.web.deps import SessionDep
 from highlights.web.templating import render
 
@@ -28,7 +29,9 @@ SQL_ROWS = 500
 SQL_TIMEOUT = "15s"
 # Queries only. COPY ... TO PROGRAM, for one, is allowed in a read-only transaction.
 SQL_START = re.compile(r"\s*(--[^\n]*\n\s*)*\(*\s*(select|with|table|values|explain|show)\b", re.I)
-SECRET_SETTINGS = {"riot_api_key", "twitch_client_secret"}
+SECRET_SETTINGS = {"riot_api_key", "twitch_client_secret", "youtube_client_secret"}
+SECRET_COLUMNS = {("youtube_accounts", "refresh_token")}
+HIDDEN = "…hidden…"
 EXAMPLES = [
     (
         "Games per streamer and champion",
@@ -81,8 +84,34 @@ def _is_big(column) -> bool:
 def _mask(table: str, row: dict) -> dict:
     if table == "app_settings" and row.get("key") in SECRET_SETTINGS and row.get("value"):
         row = dict(row)
-        row["value"] = '"…hidden…"'
+        row["value"] = f'"{HIDDEN}"'
+    for t, column in SECRET_COLUMNS:
+        if t == table and row.get(column):
+            row = dict(row)
+            row[column] = HIDDEN
     return row
+
+
+def _secrets() -> list[str]:
+    """Values the SQL console must not show: the keys and tokens, however selected."""
+    s = get_settings()
+    found = [
+        s.riot_api_key.get_secret_value(),
+        s.twitch_client_secret.get_secret_value(),
+        s.youtube_client_secret.get_secret_value(),
+    ]
+    with get_engine().connect() as conn:
+        found += [v for v in conn.execute(select(YouTubeAccount.refresh_token)).scalars()]
+    return [v for v in found if v and len(v) >= 8]
+
+
+def _hide(cell: str | None, secrets: list[str]) -> str | None:
+    if cell is None:
+        return None
+    for secret in secrets:
+        if secret in cell:
+            cell = cell.replace(secret, HIDDEN)
+    return cell
 
 
 @router.get("", response_class=HTMLResponse)
@@ -117,6 +146,7 @@ def run_sql(request: Request, sql: Annotated[str, Form()]):
             request, "db/sql.html", title="SQL", sql=sql, examples=EXAMPLES, result=result
         )
     started = time.monotonic()
+    hidden = _secrets()
     raw = get_engine().raw_connection()
     try:
         cur = raw.cursor()
@@ -130,7 +160,7 @@ def run_sql(request: Request, sql: Annotated[str, Form()]):
             result["columns"] = [d.name for d in cur.description]
             rows = cur.fetchmany(SQL_ROWS + 1)
             result["more"] = len(rows) > SQL_ROWS
-            result["rows"] = [[_cell(v) for v in r] for r in rows[:SQL_ROWS]]
+            result["rows"] = [[_cell(v, hidden) for v in r] for r in rows[:SQL_ROWS]]
         else:
             result["error"] = "The statement returned no rows."
     except Exception as exc:  # any database error is shown to the user
@@ -142,13 +172,14 @@ def run_sql(request: Request, sql: Annotated[str, Form()]):
     return render(request, "db/sql.html", title="SQL", sql=sql, examples=EXAMPLES, result=result)
 
 
-def _cell(value: Any) -> str | None:
+def _cell(value: Any, hidden: list[str]) -> str | None:
     if value is None:
         return None
     if isinstance(value, (dict, list)):
         out = json.dumps(value, ensure_ascii=False, default=str)
     else:
         out = str(value)
+    out = _hide(out, hidden) or ""
     return out if len(out) <= 300 else out[:300] + f"… ({len(out):,} characters)"
 
 

@@ -114,3 +114,63 @@ document.addEventListener("click", (e) => {
   const row = e.target.closest("tr[data-href]");
   if (row && !e.target.closest("a, button, input, select, label, form")) location.href = row.dataset.href;
 });
+
+// Charts (web/charts.py): a tooltip on each column (<g data-tip-value data-tip-label>),
+// and a crosshair on line charts (<svg data-points="[{x, y, v, l}]">).
+const chartTip = document.createElement("div");
+chartTip.className = "chart-tip";
+document.addEventListener("DOMContentLoaded", () => document.body.appendChild(chartTip));
+
+function showTip(value, label, x, y) {
+  chartTip.replaceChildren();
+  const strong = document.createElement("strong");
+  strong.textContent = value;
+  const span = document.createElement("span");
+  span.textContent = label;
+  chartTip.append(strong, span);
+  chartTip.style.display = "block";
+  const w = chartTip.offsetWidth;
+  chartTip.style.left = `${Math.min(x + 14, window.innerWidth - w - 8)}px`;
+  chartTip.style.top = `${y - chartTip.offsetHeight - 10}px`;
+}
+function hideTip() { chartTip.style.display = "none"; }
+
+function markTip(mark, x, y) { showTip(mark.dataset.tipValue, mark.dataset.tipLabel, x, y); }
+document.addEventListener("pointermove", (e) => {
+  const mark = e.target.closest?.(".chart [data-tip-value]");
+  if (mark) markTip(mark, e.clientX, e.clientY);
+  const svg = e.target.closest?.("svg.chart[data-points]");
+  if (svg) lineHover(svg, e);
+  if (!mark && !svg) hideTip();
+});
+document.addEventListener("focusin", (e) => {
+  const mark = e.target.closest?.(".chart [data-tip-value]");
+  if (!mark) return;
+  const box = mark.getBoundingClientRect();
+  markTip(mark, box.left + box.width / 2, box.top);
+});
+document.addEventListener("focusout", hideTip);
+
+function lineHover(svg, e) {
+  const points = svg._points || (svg._points = JSON.parse(svg.dataset.points));
+  const ctm = svg.getScreenCTM();
+  if (!ctm || !points.length) return;
+  const at = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
+  let best = points[0];
+  for (const p of points) if (Math.abs(p.x - at.x) < Math.abs(best.x - at.x)) best = p;
+  const cross = svg.querySelector(".cross");
+  const dot = svg.querySelector(".dot");
+  cross.setAttribute("x1", best.x);
+  cross.setAttribute("x2", best.x);
+  dot.setAttribute("cx", best.x);
+  dot.setAttribute("cy", best.y);
+  svg.classList.add("hovering");
+  showTip(best.v, best.l, e.clientX, e.clientY);
+}
+document.addEventListener("pointerout", (e) => {
+  const svg = e.target.closest?.("svg.chart[data-points]");
+  if (svg && !svg.contains(e.relatedTarget)) {
+    svg.classList.remove("hovering");
+    hideTip();
+  }
+});

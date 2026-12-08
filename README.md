@@ -88,23 +88,68 @@ game to `data/previews/` without touching its saved video, to try a look.
 |---|---|
 | Dashboard | How many games are at each step, recent jobs, whether the worker runs and the Riot and Twitch keys work, disk space, what needs attention. Buttons for the main commands. |
 | Jobs | Run any command (sync, discover, download, render, find an account, load the streamers file) or a pipeline of several steps; follow a job's progress and output live; stop it; run it again. |
-| Videos | Review rendered videos: watch them (the chapters jump through the video), edit the title and description, make the thumbnail again, render again, approve or reject. Approved videos are the ones phase 5 will upload. |
+| Videos | Review rendered videos: watch them (the chapters jump through the video), edit the title and description, make the thumbnail again, render again, approve or reject. Approving queues the upload. An uploaded video's page shows its YouTube statistics and audience retention, with the chapters marked. |
 | Games | Every game with its score, moments, clips, players and builds, where it sits in the broadcast and its download. Tick games in the list (or open one) and press **Make the video(s)** to download and render them, whatever their score. |
 | Broadcasts | The streamers' recordings, with a timeline of the games in each. |
 | Unknown games | Games seen on stream that no known account played, with screenshots: type the name seen on stream to find the account, or ignore it. |
 | Streamers | Add streamers and Riot accounts (looked up through Riot), confirm or reject accounts, keep notes. |
 | Settings | Every setting, grouped, with help. Values saved here override `.env` (and are checked before they're saved); secrets are never shown. Includes the schedule. |
 | Database | Browse and filter every table, open a row in full, and run read-only SQL. |
-| YouTube | A placeholder until phase 5 (upload, scheduling, analytics). |
+| YouTube | Connect the channel, follow the upload queue and the scheduled videos, and see how the videos do: views per day, a table of every video (views, first 7 days, watch time, average view, thumbnail click rate, likes, subscribers) and comparisons by streamer, champion, role and length. |
 
 Commands run in the **worker** container, not in the panel: the panel adds a row to the
 `jobs` table and the worker runs it as `highlights <command>`, saving the output and the
 progress. One job per lane runs at a time (Riot: sync, discover and accounts; downloads;
-renders), so a render and a sync can run side by side. A pipeline's steps wait for each
+renders; YouTube uploads; YouTube statistics), so a render and a sync can run side by side. A pipeline's steps wait for each
 other. Stopping a job sends it SIGTERM: half-written files are removed.
 
 With **Settings → Automation → Run every N hours** set, the worker queues the pipeline
-(sync, download and render by default) on its own.
+(sync, download, render, youtube upload and youtube stats by default; the YouTube steps
+once a channel is connected) on its own.
+
+### YouTube
+
+Set up once (the panel's YouTube page lists the same steps, with the exact redirect URI):
+
+1. At console.cloud.google.com, make a project and turn on the **YouTube Data API v3**,
+   **YouTube Analytics API** and **YouTube Reporting API**.
+2. In Google Auth Platform, set an app name and your email (audience External), then
+   **Publish app** (In production). Left in Testing, Google drops the access every 7 days.
+   An app only you use needs no verification: Google warns that it's unverified when you
+   connect (Advanced → continue).
+3. Create an OAuth client of type **Web application** with the redirect URI
+   `http://localhost:8000/youtube/callback` (the address you open the panel with: Google
+   treats localhost and 127.0.0.1 as different addresses).
+4. Put its id and secret in Settings → YouTube (or `YOUTUBE_CLIENT_ID` and
+   `YOUTUBE_CLIENT_SECRET` in `.env`), then press **Connect a channel** on the YouTube page
+   and pick the channel.
+
+Then:
+
+- **Uploads.** Approving a video queues its upload (Settings → YouTube → Upload on
+  approval). By default it goes up private and YouTube makes it public at the next free
+  publish time (15:00, 18:00 and 21:00 UTC, one video each). The other choices are public
+  right away, unlisted or private. Uploads are resumable: if a job stops, the next one
+  carries on where it stopped. Each video gets its thumbnail (custom thumbnails need a
+  verified channel: youtube.com/verify), tags and the Gaming category. It also goes in its
+  streamer's playlist ("tyler1 Stream Highlights"), which is made when missing. After you
+  edit the title or the description, or make the thumbnail again, the video's page can send
+  them to YouTube.
+- **Statistics** (`youtube stats`, also a schedule step) come from three places:
+  - the Data API: live views, likes and comments;
+  - YouTube Analytics, 2-3 days behind: daily watch time, average view, subscribers gained
+    and audience retention;
+  - the Reporting API's daily reach reports: thumbnail impressions and click rate. The
+    first run asks YouTube for them. They start a day or two later, with the 30 days
+    before.
+- **Quota.** Uploads have their own quota, 100 a day. Everything else shares 10,000 units a
+  day: a thumbnail or a playlist item costs 50, and reading the statistics a few units.
+  Both reset at midnight Pacific time.
+- **End screens** can't be set through the API: add them in YouTube Studio. The end card
+  leaves room for them.
+
+The refresh token is kept in the database (`youtube_accounts`) and hidden on the panel's
+Database pages. **Disconnect** withdraws it at Google too.
 
 Settings come from, in order: the defaults in `src/highlights/config.py`, `.env`, then
 the panel. The database address, folders and `ADMIN_PASSWORD` can only be set in `.env`.
@@ -120,7 +165,7 @@ too.
 | 2 | Twitch recordings, alignment, game downloads, account discovery | done |
 | 3 | Rendering with ffmpeg, thumbnails | done |
 | 4 | Admin panel (FastAPI + HTMX) and worker | done |
-| 5 | YouTube upload, scheduling and analytics | |
+| 5 | YouTube upload, scheduling and analytics | done |
 
 ## Quick start (Docker)
 
@@ -168,6 +213,9 @@ Downloaded games go to `data/raw/<streamer>/<match id>.mp4`, videos and thumbnai
 | `highlights render` | Make highlight videos of the downloaded games (`--max N`, `--streamer`, `--match ID`, `--dry-run`) |
 | `highlights thumbnail MATCH_ID` | Make a game's thumbnail again |
 | `highlights videos` | List the rendered videos |
+| `highlights youtube status` | The connected channel and the uploads |
+| `highlights youtube upload` | Upload the approved videos not on YouTube yet (`--match ID`, `--max N`); an interrupted upload resumes |
+| `highlights youtube stats` | Read the channel's and the videos' statistics from YouTube (`--match ID`) |
 | `highlights discover` | Look for games on stream that no known account explains |
 | `highlights unknown` | List those games with links and screenshots (`unknown ignore ID` hides one) |
 | `highlights games` | List the stored games: score, highlights, position in the broadcast, download |

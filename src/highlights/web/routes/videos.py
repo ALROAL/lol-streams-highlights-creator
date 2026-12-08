@@ -1,5 +1,6 @@
 """Videos: watch the rendered videos, fix their title and description, approve them for
-upload (phase 5), remake thumbnails, render again."""
+upload (approving queues the upload, see the YouTube settings), remake thumbnails,
+render again. An uploaded video's page shows how it does on YouTube."""
 
 import contextlib
 from datetime import UTC, datetime
@@ -19,9 +20,12 @@ from highlights.models import (
     ReviewStatus,
     RiotAccount,
     Streamer,
+    UploadStatus,
 )
+from highlights.services import youtube as yt
 from highlights.services.jobs import enqueue
 from highlights.services.render import describe, write_thumbnail
+from highlights.web.charts import retention_line
 from highlights.web.deps import SessionDep, get_or_404, streamer_logins
 from highlights.web.templating import back, ddragon, redirect, render
 
@@ -52,6 +56,7 @@ def videos_page(
             selectinload(Render.player_game)
             .selectinload(PlayerGame.account)
             .selectinload(RiotAccount.streamer),
+            selectinload(Render.youtube),
         )
     )
     if status in {s.value for s in RenderStatus}:
@@ -96,15 +101,31 @@ def videos_page(
 def video_page(request: Request, session: SessionDep, render_id: int):
     r = get_or_404(session, Render, render_id)
     pg = r.player_game
+    settings = get_settings()
+    v = r.youtube
+    chapters = [
+        (c["at"] if i else 0.0, c["label"])
+        for i, c in enumerate(r.clips or [])
+        if "label" in c and ("at" in c or i == 0)
+    ]
+    account = yt.current_account(session)
     return render(
         request,
         "videos/detail.html",
         title=r.title or pg.match_id,
         r=r,
         pg=pg,
+        v=v,
+        retention=(
+            retention_line(v.retention, r.duration_s or 0, chapters) if v and v.retention else None
+        ),
+        text_differs=bool(
+            v and v.video_id and (v.title, v.description) != (r.title, r.description)
+        ),
+        can_upload=bool(account and not account.auth_error and yt.oauth_app(settings)),
         title_max=TITLE_MAX,
         description_max=DESCRIPTION_MAX,
-        exists=(get_settings().data_dir / r.path).exists(),
+        exists=(settings.data_dir / r.path).exists(),
     )
 
 
@@ -157,11 +178,26 @@ def set_review(
     status: Annotated[ReviewStatus, Form()],
 ):
     r = get_or_404(session, Render, render_id)
+    if r.youtube and r.youtube.status == UploadStatus.UPLOADING and status != r.review_status:
+        return redirect(
+            request, f"/videos/{render_id}", err="It's being uploaded: cancel the upload job first"
+        )
     r.review_status = status
     r.reviewed_at = datetime.now(UTC) if status != ReviewStatus.PENDING else None
+    note = ""
+    settings = get_settings()
+    if status == ReviewStatus.APPROVED and settings.youtube_auto_upload:
+        try:
+            v, message = yt.queue_with_job(session, r, settings)
+        except (yt.UploadProblem, ValueError) as exc:
+            v, message = None, f"upload not queued: {exc}"
+        if v is not None or "not queued" in message:
+            note = f" ({message})"
+    elif status != ReviewStatus.APPROVED and yt.unqueue(session, r):
+        note = " (upload cancelled)"
     session.commit()
     if status == ReviewStatus.PENDING:
-        return redirect(request, back(request, f"/videos/{render_id}"), ok="Back to pending")
+        return redirect(request, back(request, f"/videos/{render_id}"), ok=f"Back to pending{note}")
     # After a decision, go on to the next video waiting for one.
     nxt = session.scalar(
         select(Render.id)
@@ -174,7 +210,7 @@ def set_review(
         .limit(1)
     )
     url = f"/videos/{nxt}" if nxt else "/videos"
-    return redirect(request, url, ok=f"{status.value.capitalize()}: {r.title}")
+    return redirect(request, url, ok=f"{status.value.capitalize()}: {r.title}{note}")
 
 
 @router.post("/{render_id}/thumbnail")
@@ -191,6 +227,10 @@ def remake_thumbnail(request: Request, session: SessionDep, render_id: int):
 @router.post("/{render_id}/rerender")
 def rerender(request: Request, session: SessionDep, render_id: int):
     r = get_or_404(session, Render, render_id)
+    if r.youtube and r.youtube.status == UploadStatus.UPLOADING:
+        return redirect(
+            request, f"/videos/{render_id}", err="It's being uploaded: cancel the upload job first"
+        )
     job = enqueue(session, "render", {"match": r.player_game.match_id})
     session.commit()
     return redirect(request, f"/jobs/{job.id}", ok="Queued a new render")
@@ -201,6 +241,11 @@ def delete_video(request: Request, session: SessionDep, render_id: int):
     """Delete the video and thumbnail files and the render, so the game can be rendered
     again from scratch."""
     r = get_or_404(session, Render, render_id)
+    if r.youtube and r.youtube.status == UploadStatus.UPLOADING:
+        return redirect(
+            request, f"/videos/{render_id}", err="It's being uploaded: cancel the upload job first"
+        )
+    yt.unqueue(session, r)  # an upload not sent yet goes; one on YouTube stays listed
     data_dir = get_settings().data_dir
     for path in (r.path, r.thumbnail_path):
         if path:

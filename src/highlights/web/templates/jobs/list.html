@@ -4,7 +4,7 @@
 <div class="page-head">
   <div>
     <h1>Jobs</h1>
-    <div class="sub">Commands run by the worker. One job per lane runs at a time: Riot (sync, discover, accounts), downloads, renders.</div>
+    <div class="sub">Commands run by the worker. One job per lane runs at a time: Riot (sync, discover, accounts), downloads, renders, YouTube uploads, YouTube statistics.</div>
   </div>
 </div>
 
@@ -17,7 +17,7 @@
       <form method="post" action="/jobs/pipeline" class="run-form">
         <div class="form-row" style="margin-bottom: 10px">
           {% for step in steps %}
-            <label class="check"><input type="checkbox" name="steps" value="{{ step }}" {{ "checked" if step != "discover" }}> {{ step }}</label>
+            <label class="check"><input type="checkbox" name="steps" value="{{ step }}" {{ "checked" if step in ("sync", "download", "render") }}> {{ step }}</label>
           {% endfor %}
         </div>
         <div class="form-grid" style="margin-bottom: 10px">

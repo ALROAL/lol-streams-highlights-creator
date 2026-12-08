@@ -24,7 +24,7 @@ from sqlalchemy.exc import OperationalError
 from highlights import progress
 from highlights.config import load_settings
 from highlights.db import get_engine, session_scope
-from highlights.models import AppSetting, Job, JobStatus
+from highlights.models import AppSetting, Job, JobStatus, YouTubeAccount
 from highlights.services.jobs import claim, enqueue_pipeline
 
 log = logging.getLogger(__name__)
@@ -262,8 +262,11 @@ class Worker:
             due = last is None or datetime.now(UTC) - last >= timedelta(
                 hours=settings.schedule_hours
             )
-            if due:
-                jobs = enqueue_pipeline(session, settings.schedule_steps, source="schedule")
+            steps = settings.schedule_steps
+            if session.scalar(select(func.count()).select_from(YouTubeAccount)) == 0:
+                steps = [s for s in steps if not s.startswith("youtube")]  # not connected yet
+            if due and steps:
+                jobs = enqueue_pipeline(session, steps, source="schedule")
                 log.info("Scheduled run: jobs %s", ", ".join(str(j.id) for j in jobs))
 
 

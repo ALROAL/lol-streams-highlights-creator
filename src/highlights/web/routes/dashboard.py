@@ -26,9 +26,12 @@ from highlights.models import (
     Streamer,
     UnknownGame,
     UnknownStatus,
+    UploadStatus,
+    YouTubeVideo,
 )
 from highlights.riot import AuthError, RiotClient
 from highlights.riot.client import RiotAPIError
+from highlights.services import youtube as yt
 from highlights.services.jobs import COMMANDS
 from highlights.twitch import TwitchAuthError, TwitchClient, TwitchError
 from highlights.web.deps import SessionDep, streamer_logins
@@ -145,6 +148,19 @@ def dashboard(request: Request, session: SessionDep):
         settings=s,
         commands=COMMANDS,
         logins=streamer_logins(session),
+        yt_account=yt.current_account(session),
+        on_youtube=_count(
+            session, select(YouTubeVideo).where(YouTubeVideo.status == UploadStatus.UPLOADED)
+        ),
+        uploads_queued=_count(
+            session,
+            select(YouTubeVideo).where(
+                YouTubeVideo.status.in_([UploadStatus.QUEUED, UploadStatus.UPLOADING])
+            ),
+        ),
+        uploads_failed=_count(
+            session, select(YouTubeVideo).where(YouTubeVideo.status == UploadStatus.FAILED)
+        ),
     )
 
 

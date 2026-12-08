@@ -32,10 +32,14 @@ from highlights.models import (
     Streamer,
     UnknownGame,
     UnknownStatus,
+    UploadStatus,
     Vod,
+    YouTubeAccount,
+    YouTubeVideo,
 )
 from highlights.moments import Moment, to_intervals, total_duration
 from highlights.riot import AuthError, NotFoundError, RiotAPIError, RiotClient, split_riot_id
+from highlights.services import youtube as yt
 from highlights.services.accounts import (
     AccountConflictError,
     add_account,
@@ -72,13 +76,19 @@ from highlights.video.banner import make_banner
 from highlights.video.cards import CardError, Fonts
 from highlights.video.frames import BroadcastReader
 from highlights.video.render import RenderError
+from highlights.youtube import QuotaError, YouTubeAuthError, YouTubeClient, YouTubeError
 
 app = typer.Typer(no_args_is_help=True, help="League of Legends stream highlights.")
 streamer_app = typer.Typer(no_args_is_help=True, help="Twitch streamers.")
 account_app = typer.Typer(no_args_is_help=True, help="Riot accounts of streamers.")
 unknown_app = typer.Typer(help="Games on stream that no known account explains.")
 db_app = typer.Typer(no_args_is_help=True, help="Database.")
+youtube_app = typer.Typer(
+    no_args_is_help=True,
+    help="The YouTube channel: uploads and statistics. Connect it in the panel (YouTube).",
+)
 app.add_typer(streamer_app, name="streamer")
+app.add_typer(youtube_app, name="youtube")
 app.add_typer(account_app, name="account")
 app.add_typer(unknown_app, name="unknown")
 app.add_typer(db_app, name="db")
@@ -711,6 +721,139 @@ def videos(
                 file,
             )
         console.print(table)
+
+
+def youtube_client(session) -> tuple[YouTubeAccount, YouTubeClient]:
+    try:
+        return yt.open_client(session, get_settings())
+    except yt.NotConnected as exc:
+        fail(str(exc))
+        raise
+
+
+def publish_note(v: YouTubeVideo) -> str:
+    if v.privacy == "private" and v.publish_at:
+        return f"public at {v.publish_at:%Y-%m-%d %H:%M} UTC"
+    return v.privacy
+
+
+@youtube_app.command("status")
+def youtube_status() -> None:
+    """The connected channel and the uploads."""
+    with session_scope() as session:
+        account = yt.current_account(session)
+        if account is None:
+            console.print("No channel connected: connect one on the panel's YouTube page.")
+        else:
+            subs = "hidden" if account.subscriber_count is None else f"{account.subscriber_count:,}"
+            console.print(
+                f"[bold]{account.title}[/bold] {account.handle or ''} ({account.channel_id}): "
+                f"{subs} subscribers, {account.view_count or 0:,} views, "
+                f"{account.video_count or 0} videos"
+            )
+            if account.auth_error:
+                console.print(f"[red]{account.auth_error}[/red]")
+        table = Table("Status", "Title", "YouTube", "Publish", "Views", "Sent")
+        uploads = session.scalars(select(YouTubeVideo).order_by(YouTubeVideo.queued_at.desc()))
+        for v in uploads:
+            sent = f"{100 * v.sent_bytes / v.size_bytes:.0f}%" if v.size_bytes else ""
+            table.add_row(
+                str(v.status) + (f" [red]{v.error}[/red]" if v.error else ""),
+                v.title,
+                v.url or "",
+                publish_note(v),
+                f"{v.views:,}" if v.views is not None else "",
+                sent,
+            )
+        console.print(table)
+        ready = yt.approved_not_uploaded(session)
+        if ready:
+            console.print(f"{len(ready)} approved video(s) not queued yet.")
+
+
+@youtube_app.command("upload")
+def youtube_upload(
+    match: Annotated[str | None, typer.Option(help="Only this match's video")] = None,
+    limit: Annotated[int | None, typer.Option("--max", help="At most this many videos")] = None,
+) -> None:
+    """Upload the approved videos that aren't on YouTube yet; an interrupted one resumes."""
+    settings = get_settings()
+    with session_scope() as session, DataDragon(settings.data_dir / "ddragon") as dd:
+        account, client = youtube_client(session)
+        with client:
+            try:
+                new = yt.queue_approved(session, settings, account, match)
+            except yt.UploadProblem as exc:
+                fail(str(exc))
+            session.commit()
+            todo = yt.to_upload(session, match)[:limit]
+            if new:
+                console.print(f"Queued {len(new)} approved video(s).")
+            if not todo:
+                console.print("Nothing to upload.")
+                return
+            failed = 0
+            for n, v in enumerate(todo, start=1):
+                console.print(f"({n}/{len(todo)}) {v.title}: {publish_note(v)}")
+                try:
+                    yt.upload_one(session, client, account, v, settings, dd)
+                except YouTubeAuthError as exc:
+                    session.rollback()
+                    v.status = UploadStatus.QUEUED
+                    yt.lost_access(session, account, exc)
+                    fail(str(exc))
+                except QuotaError as exc:
+                    session.rollback()
+                    v.status = UploadStatus.QUEUED
+                    v.error = "Out of YouTube quota for today: the next upload job carries on"
+                    session.commit()
+                    fail(str(exc))
+                except (YouTubeError, yt.UploadProblem, OSError, ValueError) as exc:
+                    session.rollback()
+                    v.status = UploadStatus.FAILED
+                    v.error = yt.explain(exc)
+                    session.commit()
+                    failed += 1
+                    console.print(f"[red]✗ {v.error}[/red]")
+                    continue
+                notes = []
+                if v.thumbnail_error:
+                    notes.append(f"[yellow]thumbnail not set: {v.thumbnail_error}[/yellow]")
+                if v.playlist_id:
+                    notes.append("added to the playlist")
+                console.print(
+                    f"[green]✓[/green] {v.url} ({publish_note(v)})"
+                    + (f"\n    {'; '.join(notes)}" if notes else "")
+                )
+            if failed:
+                raise typer.Exit(1)
+
+
+@youtube_app.command("stats")
+def youtube_stats(
+    match: Annotated[str | None, typer.Option(help="Only this match's video")] = None,
+) -> None:
+    """Read the channel's and the uploaded videos' statistics from YouTube."""
+    with session_scope() as session:
+        account, client = youtube_client(session)
+        with client:
+            try:
+                report = yt.refresh_stats(session, client, account, match)
+            except YouTubeAuthError as exc:
+                session.rollback()
+                yt.lost_access(session, account, exc)
+                fail(str(exc))
+            except (YouTubeError, QuotaError) as exc:
+                fail(str(exc))
+        console.print(
+            f"✓ {account.title}: {account.subscriber_count or 0:,} subscribers. "
+            f"{report.videos} video(s) read"
+            + (f", {report.missing} gone from YouTube" if report.missing else "")
+            + f"; {report.days} day(s) of analytics, {report.retention} retention curve(s), "
+            f"{report.reach_reports} reach report(s) ({report.reach_rows} rows)."
+        )
+        for note in report.notes:
+            console.print(f"  {note}")
 
 
 @app.command("discover")

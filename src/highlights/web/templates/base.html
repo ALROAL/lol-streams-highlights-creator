@@ -23,7 +23,6 @@
         <a href="{{ href }}" class="{{ 'active' if active }}">
           <span>{{ label }}</span>
           {% if href == "/jobs" %}<span hx-get="/status/jobs-count" hx-trigger="load, every 5s" hx-swap="innerHTML"></span>{% endif %}
-          {% if href == "/youtube" %}<span class="badge">soon</span>{% endif %}
         </a>
       {% endfor %}
     </nav>

@@ -4,6 +4,8 @@ streamers ─< riot_accounts ─< player_games >─ matches
 streamers ─< vods ─< player_games ─ downloads
                          player_games ─ renders (the highlight video)
              vods ─< unknown_games (games on stream no known account explains)
+                         renders ─ youtube_videos ─< youtube_video_days
+youtube_accounts (the connected channel)
 jobs (commands run by the worker for the admin panel), app_settings (the panel's settings)
 
 A streamer can have many Riot accounts, each on its own platform (euw1, kr, ...).
@@ -13,7 +15,7 @@ broadcast (vod) and possibly downloaded.
 """
 
 import enum
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import (
@@ -96,6 +98,13 @@ class UnknownStatus(enum.StrEnum):
     OPEN = "open"  # no known account explains it yet
     RESOLVED = "resolved"  # matched to a game of one of the streamer's accounts
     IGNORED = "ignored"  # e.g. a replay or someone else's game on screen
+
+
+class UploadStatus(enum.StrEnum):
+    QUEUED = "queued"  # waiting for the upload job
+    UPLOADING = "uploading"  # being sent; a new job resumes where it stopped
+    UPLOADED = "uploaded"  # on YouTube
+    FAILED = "failed"
 
 
 def _enum(cls: type[enum.Enum]) -> Enum:
@@ -339,6 +348,139 @@ class Render(Base):
     edited_at: Mapped[datetime | None]
 
     player_game: Mapped[PlayerGame] = relationship(back_populates="render")
+    youtube: Mapped["YouTubeVideo | None"] = relationship(back_populates="render")
+
+
+class YouTubeAccount(Base):
+    """The YouTube channel the panel uploads to, and the access Google gave for it."""
+
+    __tablename__ = "youtube_accounts"
+
+    channel_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    title: Mapped[str] = mapped_column(String(100))
+    handle: Mapped[str | None] = mapped_column(String(100))  # "@shimmeraddict"
+    thumbnail_url: Mapped[str | None] = mapped_column(String(300))
+    # Makes the hour-long access tokens; hidden in the panel's Database pages.
+    refresh_token: Mapped[str] = mapped_column(Text)
+    scopes: Mapped[str] = mapped_column(Text)
+    # Set when Google refuses the refresh token: the channel must be connected again.
+    auth_error: Mapped[str | None] = mapped_column(String(300))
+    subscriber_count: Mapped[int | None] = mapped_column(BigInteger)
+    view_count: Mapped[int | None] = mapped_column(BigInteger)
+    video_count: Mapped[int | None]
+    # Playlists made for the streamers: {"loltyler1": "PL..."}
+    playlists: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    # The Reporting API job making the daily reach reports (impressions, click rate), and
+    # when the newest report read was made.
+    reach_job_id: Mapped[str | None] = mapped_column(String(64))
+    reach_seen_at: Mapped[datetime | None]
+    stats_at: Mapped[datetime | None]
+    connected_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class YouTubeVideo(Base):
+    """A video queued for, being sent to, or on YouTube, and how it does there."""
+
+    __tablename__ = "youtube_videos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # Kept when the render is deleted: the video stays on YouTube.
+    render_id: Mapped[int | None] = mapped_column(
+        ForeignKey("renders.id", ondelete="SET NULL"), unique=True
+    )
+    channel_id: Mapped[str] = mapped_column(String(32))
+    video_id: Mapped[str | None] = mapped_column(String(16), unique=True)  # YouTube's id
+    status: Mapped[UploadStatus] = mapped_column(_enum(UploadStatus))
+    # private, unlisted or public: as asked, then as YouTube reports it. A private video
+    # with publish_at is scheduled: YouTube makes it public then.
+    privacy: Mapped[str] = mapped_column(String(16))
+    publish_at: Mapped[datetime | None]
+    # The text sent (the render's, when the upload started).
+    title: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(Text, default="")
+    tags: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    # Resumable upload: where the rest goes, and how far it got.
+    session_url: Mapped[str | None] = mapped_column(Text)
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    sent_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    attempts: Mapped[int] = mapped_column(default=0)
+    error: Mapped[str | None] = mapped_column(String(300))
+    thumbnail_error: Mapped[str | None] = mapped_column(String(300))
+    thumbnail_set_at: Mapped[datetime | None]
+    playlist_id: Mapped[str | None] = mapped_column(String(64))
+    queued_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    started_at: Mapped[datetime | None]
+    uploaded_at: Mapped[datetime | None]
+
+    # As YouTube reports it (`highlights youtube stats`).
+    # uploaded, processed, failed, rejected or deleted; "missing" once it's gone.
+    yt_status: Mapped[str | None] = mapped_column(String(16))
+    yt_problem: Mapped[str | None] = mapped_column(String(100))  # why it failed / was rejected
+    published_at: Mapped[datetime | None]
+    views: Mapped[int | None] = mapped_column(BigInteger)
+    likes: Mapped[int | None]
+    comments: Mapped[int | None]
+    # Totals of the daily rows (YouTube Analytics runs 2-3 days behind).
+    minutes_watched: Mapped[float | None]
+    avg_view_s: Mapped[float | None]
+    avg_view_pct: Mapped[float | None]
+    subscribers_gained: Mapped[int | None]
+    shares: Mapped[int | None]
+    impressions: Mapped[int | None] = mapped_column(BigInteger)
+    ctr: Mapped[float | None]  # thumbnail click-through rate, 0-1
+    # Audience retention: [[position 0-1, share still watching, vs similar videos 0-1], ...]
+    retention: Mapped[list[Any] | None] = mapped_column(JSONB)
+    retention_at: Mapped[datetime | None]
+    analytics_until: Mapped[date | None]  # the last day read from YouTube Analytics
+    stats_at: Mapped[datetime | None]
+
+    render: Mapped[Render | None] = relationship(back_populates="youtube")
+    days: Mapped[list["YouTubeVideoDay"]] = relationship(
+        back_populates="video", order_by="YouTubeVideoDay.day", passive_deletes=True
+    )
+
+    @property
+    def url(self) -> str | None:
+        return f"https://youtu.be/{self.video_id}" if self.video_id else None
+
+    @property
+    def studio_url(self) -> str | None:
+        if not self.video_id:
+            return None
+        return f"https://studio.youtube.com/video/{self.video_id}/edit"
+
+    @property
+    def scheduled(self) -> bool:
+        """Private until publish_at, when YouTube makes it public."""
+        return (
+            self.privacy == "private"
+            and self.publish_at is not None
+            and self.publish_at > datetime.now(self.publish_at.tzinfo)
+        )
+
+
+class YouTubeVideoDay(Base):
+    """One day of a video's statistics: YouTube Analytics, and the reach report's
+    thumbnail impressions and click rate. Days are Pacific time, as YouTube counts them."""
+
+    __tablename__ = "youtube_video_days"
+
+    youtube_video_id: Mapped[int] = mapped_column(
+        ForeignKey("youtube_videos.id", ondelete="CASCADE"), primary_key=True
+    )
+    day: Mapped[date] = mapped_column(primary_key=True)
+    views: Mapped[int | None]
+    minutes_watched: Mapped[float | None]
+    avg_view_s: Mapped[float | None]
+    avg_view_pct: Mapped[float | None]
+    likes: Mapped[int | None]
+    subscribers_gained: Mapped[int | None]
+    shares: Mapped[int | None]
+    comments: Mapped[int | None]
+    impressions: Mapped[int | None]
+    ctr: Mapped[float | None]
+
+    video: Mapped[YouTubeVideo] = relationship(back_populates="days")
 
 
 class UnknownGame(Base):

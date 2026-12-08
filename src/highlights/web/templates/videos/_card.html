@@ -6,7 +6,10 @@
     <div class="title">{{ r.title or g.match_id }}</div>
     <div class="meta">
       <span>{{ m.time(g.match.started_at, "date") }} · {{ r.duration_s | hms or "—" }}</span>
-      {% if r.status != "done" %}{{ m.badge(r.status) }}{% else %}{{ m.badge(r.review_status) }}{% endif %}
+      {% if r.status != "done" %}{{ m.badge(r.status) }}
+      {% elif r.youtube and r.youtube.status == "uploaded" %}<span class="badge b-green">on YouTube</span>
+      {% elif r.youtube %}{{ m.badge(r.youtube.status) }}
+      {% else %}{{ m.badge(r.review_status) }}{% endif %}
     </div>
   </div>
 </a>

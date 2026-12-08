@@ -45,6 +45,13 @@ LABELS = {
     "render_transition_s": "Crossfade (s)",
     "render_preset": "x264 preset",
     "render_crf": "x264 CRF",
+    "youtube_client_id": "Client id",
+    "youtube_client_secret": "Client secret",
+    "youtube_privacy": "Uploads go up",
+    "youtube_publish_times": "Publish times",
+    "youtube_timezone": "Time zone",
+    "youtube_auto_upload": "Upload on approval",
+    "youtube_playlists": "Streamer playlists",
     "schedule_hours": "Every (hours)",
     "schedule_steps": "Steps",
 }

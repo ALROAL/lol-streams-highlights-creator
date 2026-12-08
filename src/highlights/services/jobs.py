@@ -103,6 +103,21 @@ COMMANDS: dict[str, Command] = {
             (STREAMER, MAX, MATCH),
         ),
         Command(
+            "youtube upload",
+            "upload",
+            "Upload to YouTube",
+            "Upload the approved videos that aren't on YouTube yet, scheduled as the YouTube "
+            "settings say, with their thumbnails.",
+            (MATCH, MAX),
+        ),
+        Command(
+            "youtube stats",
+            "youtube",
+            "YouTube statistics",
+            "Read the channel's and the uploaded videos' statistics: views, watch time, "
+            "retention, thumbnail impressions and click rate.",
+        ),
+        Command(
             "account guess",
             "riot",
             "Find an account",

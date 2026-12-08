@@ -20,6 +20,7 @@
     {% endif %}
   </div>
   {% if g.name == "Riot API" or g.name == "Twitch" %}<div id="check-{{ g.slug }}"></div>{% endif %}
+  {% if g.name == "YouTube" %}<p class="dim small" style="margin: 0 0 4px">The <a href="/youtube">YouTube page</a> lists the Google Cloud steps and the redirect URI, and connects the channel.</p>{% endif %}
 
   {% for f in g.fields %}
   <div class="setting">
