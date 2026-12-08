@@ -1,23 +1,45 @@
-"""YouTube thumbnails: the champion's splash art with the streamer's name as the headline,
-and the game at a glance: champion, runes, summoner spells, lane and opponent, final
-build, KDA and result."""
+"""YouTube thumbnails in the title card's look: the channel, the streamer's name as the
+headline, the matchup, runes, summoner spells and final build over the champion's splash
+art. Nothing that gives the result away (no K/D/A, no victory or defeat)."""
 
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageEnhance, ImageOps
 
-from highlights.video.cards import short_date
+from highlights.video.cards import (
+    GLASS,
+    HEX,
+    HOT,
+    MUTED,
+    SHIMMER,
+    VOID,
+    WHITE,
+    Atmosphere,
+    Fonts,
+    H,
+    W,
+    _brackets,
+    _chamfer,
+    _fit,
+    _font,
+    _grade,
+    _neon_line,
+    _put,
+    _round_icon,
+    _shade_left,
+    _slot,
+    _text,
+    _width,
+    short_date,
+)
 
-SIZE = (1280, 720)
-MARGIN = 44
-GOLD = (200, 170, 110)
-WHITE = (245, 245, 245)
-WIN = (90, 210, 130)
-LOSS = (235, 80, 80)
-SLOT_FILL = (16, 20, 28, 235)
+SIZE = (1280, 720)  # drawn at the cards' 1920x1080, then scaled down
+M = 96  # left margin
+TINT = 0.14  # how far the art is pulled towards the Shimmer grade (the title card is 1)
+ART_RIGHT = W - 380  # text stays left of this, over the shaded side
 
 
 @dataclass(frozen=True)
@@ -26,147 +48,153 @@ class ThumbnailInfo:
     champion: str  # display name, e.g. "Cho'Gath"
     splash: Path
     day: date
-    kda: str  # "12 / 3 / 7"
-    win: bool
+    patch: str = ""
     position: str = ""  # "MID"
-    position_icon: Path | None = None
+    champion_icon: Path | None = None
     enemy: str | None = None
     enemy_icon: Path | None = None
+    logo: Path | None = None  # the channel's picture
     keystone: Path | None = None
     secondary_tree: Path | None = None
     spells: tuple[Path, ...] = ()
     items: tuple[Path | None, ...] = field(default_factory=tuple)  # trinket last
-    patch: str = ""
 
 
-def _font(path: Path, size: int, text: str = "", max_width: int = 10_000) -> ImageFont.FreeTypeFont:
-    """The font at `size`, or smaller if the text wouldn't fit."""
-    while True:
-        font = ImageFont.truetype(str(path), size)
-        if not text or font.getlength(text) <= max_width or size <= 16:
-            return font
-        size -= 4
-
-
-def _icon(path: Path, size: int) -> Image.Image:
-    return Image.open(path).convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
-
-
-def _framed(canvas: Image.Image, path: Path | None, xy: tuple[int, int], size: int, color) -> None:
-    """A square icon with a thin frame; an empty dark slot if there is no icon."""
-    x, y = xy
-    draw = ImageDraw.Draw(canvas)
-    draw.rectangle(
-        (x - 3, y - 3, x + size + 2, y + size + 2), fill=SLOT_FILL, outline=color, width=3
+def _art(splash: Path) -> Image.Image:
+    """The splash art in its own colours, only nudged towards the channel's purple."""
+    art = ImageOps.fit(
+        Image.open(splash).convert("RGB"), (W, H), Image.Resampling.LANCZOS, centering=(0.7, 0.38)
     )
-    if path is not None:
-        canvas.alpha_composite(_icon(path, size), (x, y))
+    return ImageEnhance.Color(Image.blend(art, _grade(art, 1.0), TINT)).enhance(1.08)
 
 
-def _shade(size: tuple[int, int]) -> Image.Image:
-    """Darkens the left side and the bottom so text and icons stand out from the art."""
-    w, h = size
-    x = np.linspace(0, 1, w)
-    left = np.clip(1 - x / 0.62, 0, 1) ** 1.1 * 225
-    y = np.linspace(0, 1, h)
-    bottom = np.clip((y - 0.72) / 0.28, 0, 1) * 210
-    alpha = np.maximum(left[None, :], bottom[:, None]).astype(np.uint8)
-    shade = Image.new("RGBA", size, (0, 0, 0, 0))
-    shade.putalpha(Image.fromarray(alpha))
-    return shade
+def _finish(img: Image.Image) -> Image.Image:
+    """Vignette and a little grain (no scanlines: they turn to moiré when scaled down)."""
+    y = np.linspace(-1, 1, H, dtype=np.float32)[:, None]
+    x = np.linspace(-1, 1, W, dtype=np.float32)[None, :]
+    vignette = np.clip(1.08 - 0.42 * (x**2 * 0.75 + y**2 * 1.1), 0.4, 1.0)[..., None]
+    grain = np.random.default_rng(3).normal(0, 4, (H, W, 1)).astype(np.float32)
+    out = np.asarray(img.convert("RGB"), np.float32) * vignette + grain
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
 
 
-def make_thumbnail(info: ThumbnailInfo, font: Path, out: Path) -> None:
+def _shadowed(text: str, font, fill, spacing: float = 0) -> tuple[Image.Image, int]:
+    """Text with a soft dark halo, so it reads over bright art too."""
+    return _text(text, font, fill, glow=VOID, radius=10, strength=2.2, spacing=spacing)
+
+
+def _put_centred(
+    img: Image.Image, text: str, font, fill, x: float, cy: float, spacing: float = 0
+) -> float:
+    """The text with its left edge at x and its letters centred on cy. Returns its width."""
+    layer, pad = _shadowed(text, font, fill, spacing)
+    top, bottom = font.getbbox(text)[1::2]
+    _put(img, layer, (x - pad, cy - (top + bottom) / 2 - pad))
+    return layer.width - 2 * pad
+
+
+def _label(img: Image.Image, text: str, fonts: Fonts, x: float, y: float) -> None:
+    layer, pad = _shadowed(text, _font(str(fonts.mono), 26), MUTED, spacing=4)
+    _put(img, layer, (x - pad, y - pad))
+
+
+def _patch_chip(img: Image.Image, patch: str, fonts: Fonts) -> None:
+    """The patch, top right, on a dark chip so it reads over bright art."""
+    layer, pad = _text(f"PATCH {patch}", _font(str(fonts.mono), 38), WHITE, spacing=4)
+    tw = layer.width - 2 * pad
+    x, y = W - M - tw, 78
+    chip = Image.new("RGBA", (tw + 44, 66), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(chip)
+    draw.polygon(_chamfer(tw + 44, 66, 14), fill=(*VOID, 215))
+    draw.line([(14, 0), (tw + 43, 0)], fill=(*HEX, 255), width=3)
+    _put(img, chip, (x - 22, y - 14))
+    _put(img, layer, (x - pad, y - pad))
+
+
+def make_thumbnail(info: ThumbnailInfo, fonts: Fonts, out: Path) -> None:
     """1280x720 JPEG (YouTube allows up to 2 MB)."""
-    art = Image.open(info.splash).convert("RGB")
-    canvas = ImageOps.fit(art, SIZE, Image.Resampling.LANCZOS, centering=(0.7, 0.4))
-    canvas = canvas.convert("RGBA")
-    canvas.alpha_composite(_shade(SIZE))
-    draw = ImageDraw.Draw(canvas)
+    f = fonts
+    img = Atmosphere(7, motes=110, bokeh=12, haze=0.5).light(_art(info.splash), 0.8)
+    img = img.convert("RGBA")
+    img.alpha_composite(_shade_left(strength=238, reach=0.72, bottom=150))
+    img.alpha_composite(_brackets(HEX, inset=40, arm=70, width=3))
 
-    # Headline: the streamer, then the champion and what this is.
-    name = info.streamer.upper()
-    f = _font(font, 124, name, 760)
-    draw.text((MARGIN, 30), name, font=f, fill=WHITE, stroke_width=7, stroke_fill="black")
-    y = 30 + f.getbbox(name)[3] + 14
-    champ = info.champion.upper()
-    f = _font(font, 62, champ, 720)
-    draw.text((MARGIN + 4, y), champ, font=f, fill=GOLD, stroke_width=4, stroke_fill="black")
-    y += f.getbbox(champ)[3] + 14
-    sub = f"STREAM HIGHLIGHTS  •  {short_date(info.day)}"
-    f = _font(font, 30, sub, 720)
-    draw.text((MARGIN + 6, y), sub, font=f, fill=WHITE, stroke_width=3, stroke_fill="black")
+    # The channel, top left; the patch, top right.
+    if info.logo:
+        _put(img, _round_icon(info.logo, 64, SHIMMER, ring_width=3), (M - 12, 58))
+    layer, pad = _text("SHIMMER ADDICT", _font(str(f.bold), 42), WHITE, spacing=6)
+    _put(img, layer, (M + 86 - pad, 76 - pad))
     if info.patch:
-        f = _font(font, 26)
-        draw.text(
-            (SIZE[0] - 30, 26),
-            f"PATCH {info.patch}",
-            font=f,
-            fill=WHITE,
-            anchor="ra",
-            stroke_width=3,
-            stroke_fill="black",
-        )
+        _patch_chip(img, info.patch, f)
 
-    # Runes and summoner spells.
-    top = 330
-    if info.keystone is not None:
-        draw.ellipse(
-            (MARGIN - 6, top - 6, MARGIN + 136, top + 136), fill=SLOT_FILL, outline=GOLD, width=3
-        )
-        canvas.alpha_composite(_icon(info.keystone, 130), (MARGIN, top))
-    if info.secondary_tree is not None:
-        sx, sy = MARGIN + 96, top + 92
-        draw.ellipse((sx - 4, sy - 4, sx + 52, sy + 52), fill=SLOT_FILL, outline=GOLD, width=2)
-        canvas.alpha_composite(_icon(info.secondary_tree, 40), (sx + 4, sy + 4))
-    for i, spell in enumerate(info.spells[:2]):
-        _framed(canvas, spell, (MARGIN + 176, top + 2 + i * 72), 62, GOLD)
+    # The headline: date, the streamer, the neon line.
+    top = 214
+    kicker = f"STREAM HIGHLIGHTS // {short_date(info.day)}"
+    layer, pad = _shadowed(kicker, _font(str(f.mono), 46), HOT, spacing=6)
+    _put(img, layer, (M - pad, top - pad))
+    name = info.streamer.upper()
+    name_font = _fit(f.title, 292, name, 1200)
+    layer, pad = _text(name, name_font, WHITE, glow=SHIMMER, radius=24, strength=1.5)
+    name_y = top + 58
+    _put(img, layer, (M - pad, name_y - pad))
+    line_y = name_y + name_font.getbbox(name)[3] + 28
+    line = _neon_line(max(620, int(_width(name, name_font))), 7, HOT)
+    _put(img, line, (M - 18, line_y - 18))
 
-    # Lane and opponent.
-    lx = MARGIN + 290
-    if info.position_icon is not None:
-        canvas.alpha_composite(_icon(info.position_icon, 64), (lx, top + 8))
+    # The matchup: champion, lane, VS and the lane opponent, centred on the champion's icon.
+    row = line_y + 50
+    cy = row + 64
+    x = M
+    _put(img, _slot(info.champion_icon, 128, HOT), (x - 10, row - 10))
+    x += 128 + 30
+    champ = info.champion.upper()
+    x += _put_centred(img, champ, _fit(f.bold, 108, champ, 520), WHITE, x, cy) + 26
     if info.position:
-        f = _font(font, 30)
-        draw.text(
-            (lx + 32, top + 92),
-            info.position,
-            font=f,
-            fill=WHITE,
-            anchor="ma",
-            stroke_width=3,
-            stroke_fill="black",
+        font = _font(str(f.semi), 42)
+        chip_w = round(_width(info.position, font, 3)) + 32
+        chip = Image.new("RGBA", (chip_w, 60), (0, 0, 0, 0))
+        ImageDraw.Draw(chip).rectangle(
+            (0, 0, chip_w - 1, 59), fill=GLASS, outline=(*HEX, 230), width=3
         )
-    if info.enemy_icon is not None:
-        f = _font(font, 44)
-        draw.text(
-            (lx + 116, top + 66),
-            "VS",
-            font=f,
-            fill=GOLD,
-            anchor="mm",
-            stroke_width=4,
-            stroke_fill="black",
-        )
-        _framed(canvas, info.enemy_icon, (lx + 160, top + 10), 112, LOSS)
+        _put(img, chip, (x, cy - 30))
+        _put_centred(img, info.position, font, HEX, x + 16, cy, spacing=3)
+        x += chip_w + 34
+    if info.enemy:
+        x += _put_centred(img, "VS", _font(str(f.mono), 48), MUTED, x, cy, spacing=2) + 28
+        if info.enemy_icon:
+            _put(img, _slot(info.enemy_icon, 108, HEX), (x - 10, cy - 54 - 10))
+            x += 108 + 26
+        enemy = info.enemy.upper()
+        font = _fit(f.semi, 60, enemy, ART_RIGHT - x)
+        if x + _width(enemy, font) <= ART_RIGHT:  # the name only if it fits
+            _put_centred(img, enemy, font, MUTED, x, cy)
 
-    # Final build, KDA and result.
-    slot, gap, by = 78, 10, SIZE[1] - 78 - 34
-    for i, item in enumerate(info.items):
-        _framed(canvas, item, (MARGIN + i * (slot + gap), by), slot, GOLD)
-    kx = MARGIN + max(len(info.items), 6) * (slot + gap) + 24
-    f = _font(font, 34)
-    result = "VICTORY" if info.win else "DEFEAT"
-    draw.text(
-        (kx, by - 4),
-        result,
-        font=f,
-        fill=WIN if info.win else LOSS,
-        stroke_width=3,
-        stroke_fill="black",
-    )
-    f = _font(font, 66, info.kda, SIZE[0] - kx - 30)
-    draw.text((kx, by + 34), info.kda, font=f, fill=WHITE, stroke_width=5, stroke_fill="black")
+    # The loadout: keystone and secondary tree, summoner spells, final build.
+    y = row + 128 + 92
+    x = M
+    _label(img, "RUNES", f, x, y - 44)
+    if info.keystone:
+        _put(img, _round_icon(info.keystone, 96, HOT, ring_width=3), (x - 12, y - 12))
+        if info.secondary_tree:
+            _put(
+                img,
+                _round_icon(info.secondary_tree, 40, SHIMMER, pad=8, ring_width=2),
+                (x + 62, y + 58),
+            )
+    x += 96 + 70
+    if info.spells:
+        _label(img, "SPELLS", f, x, y - 44)
+        for spell in info.spells[:2]:
+            _put(img, _slot(spell, 84, HEX, pad=8), (x - 8, y + 6 - 8))
+            x += 84 + 12
+        x += 50
+    if any(info.items):
+        _label(img, "BUILD", f, x, y - 44)
+        for i, item in enumerate(info.items):
+            if i == len(info.items) - 1:
+                x += 14  # the trinket sits apart
+            _put(img, _slot(item, 88, SHIMMER, pad=8), (x - 8, y + 4 - 8))
+            x += 88 + 12
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    canvas.convert("RGB").save(out, quality=92)
+    _finish(img).resize(SIZE, Image.Resampling.LANCZOS).save(out, quality=90)

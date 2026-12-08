@@ -1,6 +1,5 @@
 """Game assets from Data Dragon, Riot's public CDN: champion names, splash art and icons for
-champions, items, summoner spells and runes. Lane icons come from CommunityDragon, which
-mirrors the game client's files.
+champions, items, summoner spells and runes.
 
 Everything is cached under the data directory: the lists for a day (they change with
 patches), images for good.
@@ -14,10 +13,6 @@ from typing import Any
 import httpx
 
 BASE = "https://ddragon.leagueoflegends.com"
-CDRAGON_POSITIONS = (
-    "https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-clash/global/default/assets/"
-    "images/position-selector/positions/icon-position-{}.png"
-)
 LIST_MAX_AGE_S = 24 * 3600
 
 
@@ -152,15 +147,3 @@ class DataDragon:
             return None
         icon = rune[1]
         return self._image(f"{BASE}/cdn/img/{icon}", f"runes/{Path(icon).name}")
-
-    # -- lanes ----------------------------------------------------------------
-
-    def position_icon(self, team_position: str) -> Path | None:
-        """TOP, JUNGLE, MIDDLE, BOTTOM or UTILITY."""
-        if not team_position:
-            return None
-        name = team_position.lower()
-        try:
-            return self._image(CDRAGON_POSITIONS.format(name), f"position/{name}.png")
-        except httpx.HTTPError:
-            return None

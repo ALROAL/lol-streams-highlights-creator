@@ -59,8 +59,8 @@ from highlights.services.discovery import (
 )
 from highlights.services.downloads import download_game, games_to_download
 from highlights.services.render import (
-    LOGO,
     RenderFailed,
+    channel_logo,
     game_facts,
     games_to_render,
     make_title,
@@ -676,10 +676,9 @@ def banner(
 ) -> None:
     """Make the YouTube channel banner (2560x1440, in the look of the video cards)."""
     settings = get_settings()
-    logo = settings.assets_dir / LOGO
     out = settings.data_dir / "brand" / "banner.jpg"
     started = time.monotonic()
-    make_banner(Fonts.in_assets(settings.assets_dir), logo if logo.exists() else None, out, seed)
+    make_banner(Fonts.in_assets(settings.assets_dir), channel_logo(settings), out, seed)
     console.print(
         f"✓ Banner → {out.relative_to(settings.data_dir).as_posix()} "
         f"({out.stat().st_size / 1e6:.1f} MB, {time.monotonic() - started:.0f} s)"

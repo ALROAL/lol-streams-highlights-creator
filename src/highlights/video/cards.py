@@ -343,7 +343,7 @@ class Atmosphere:
     """Haze, drifting Shimmer motes and out-of-focus bokeh, then scanlines, vignette and
     grain over everything."""
 
-    def __init__(self, seed: int, motes: int = 170, bokeh: int = 16):
+    def __init__(self, seed: int, motes: int = 170, bokeh: int = 16, haze: float = 1.0):
         rng = np.random.default_rng(seed)
         self.rng = rng
         # Haze: smooth noise, wider than the frame so it can drift.
@@ -356,7 +356,7 @@ class Atmosphere:
                 * weight
             )
         noise = np.clip((noise / 1.45 - 0.35) / 0.65, 0, 1) ** 2.2
-        haze = (
+        haze = haze * (
             noise[..., None] * (np.array(SHIMMER, np.float32) * 0.42)
             + noise[..., None] ** 3 * np.array(HEX, np.float32) * 0.25
         )

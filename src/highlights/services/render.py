@@ -77,8 +77,8 @@ EDGE_SEARCH_S = 2.5  # clip edges move to the quietest moment within this
 MERGE_GAP_S = 1.0  # clips closer than this become one
 MIN_CLIP_S = 8.0
 CLOCK_WORKERS = 4
-FONT = "Friz Quadrata Bold BT.ttf"
-LOGO = "shimmeraddict_profile.jpg"  # the channel's picture, on the cards
+LOGO = "shimmeraddict_profile.jpg"  # the channel's picture, on the cards and thumbnails
+END_OF_GAME = "End of the game"  # the last chapter's name: never "Victory" or "Defeat"
 
 # The opening: the game's biggest play, from this long before it to this long after.
 HOOK_BEFORE_S = 6.5
@@ -176,8 +176,7 @@ class GameFacts:
     position: str  # "ADC"
     enemy: str | None  # lane opponent's champion, display name
     day: date
-    kda: str
-    win: bool
+    win: bool  # only for the end card: the title, description and thumbnail don't tell
     patch: str
     queue: str
     me: dict[str, Any]  # match-v5 participant
@@ -210,7 +209,6 @@ def game_facts(pg: PlayerGame, dd: DataDragon) -> GameFacts:
         position=POSITIONS.get(lane, lane),
         enemy=dd.display_name(opponent["championName"]) if opponent else None,
         day=pg.match.started_at.astimezone(UTC).date(),
-        kda=f"{pg.kills} / {pg.deaths} / {pg.assists}",
         win=pg.win,
         patch=patch_name(pg.match.game_version),
         queue=queue_name(pg.match.queue_id),
@@ -234,7 +232,12 @@ def _items(me: dict[str, Any]) -> list[int]:
     return [i for i in items if i] + [0] * items.count(0) + [me.get("item6", 0)]
 
 
-def thumbnail_info(facts: GameFacts, dd: DataDragon) -> ThumbnailInfo:
+def channel_logo(settings: Settings) -> Path | None:
+    logo = settings.assets_dir / LOGO
+    return logo if logo.exists() else None
+
+
+def thumbnail_info(facts: GameFacts, dd: DataDragon, logo: Path | None) -> ThumbnailInfo:
     me = facts.me
     keystone, _, secondary = _runes(me)
     spells = (dd.spell_icon(me.get("summoner1Id", 0)), dd.spell_icon(me.get("summoner2Id", 0)))
@@ -243,17 +246,16 @@ def thumbnail_info(facts: GameFacts, dd: DataDragon) -> ThumbnailInfo:
         champion=facts.champion,
         splash=dd.splash(me["championName"]),
         day=facts.day,
-        kda=facts.kda,
-        win=facts.win,
+        patch=facts.patch,
         position=facts.position,
-        position_icon=dd.position_icon(me.get("teamPosition", "")),
+        champion_icon=dd.champion_icon(me["championName"]),
         enemy=facts.enemy,
         enemy_icon=dd.champion_icon(facts.opponent["championName"]) if facts.opponent else None,
+        logo=logo,
         keystone=dd.rune_icon(keystone) if keystone else None,
         secondary_tree=dd.rune_icon(secondary) if secondary else None,
         spells=tuple(s for s in spells if s is not None),
         items=tuple(dd.item_icon(i) for i in _items(me)),
-        patch=facts.patch,
     )
 
 
@@ -342,13 +344,12 @@ def make_description(
     chapters: list[tuple[float, str]],
     dd: DataDragon,
 ) -> str:
+    """No result and no K/D/A: the video shouldn't be spoiled before it's watched."""
     me = facts.me
     against = f" against {facts.enemy}" if facts.enemy else ""
-    result = "victory" if facts.win else "defeat"
     lines = [
         f"{facts.streamer} plays {facts.champion} {facts.position}{against} "
-        f"({facts.queue}, {facts.day.day} {facts.day:%B %Y}): {result}, "
-        f"{facts.kda.replace(' ', '')}.",
+        f"({facts.queue}, {facts.day.day} {facts.day:%B %Y}).",
         "",
     ]
     if chapters:
@@ -390,9 +391,9 @@ class Clip:
     def duration(self) -> float:
         return self.end - self.start
 
-    def label(self, win: bool) -> str:
+    def label(self) -> str:
         """A chapter title: the most notable thing in the clip, and when it happens on the
-        in-game clock."""
+        in-game clock. The end of the game doesn't say who won."""
         ms = self.moments
 
         def first(kind: str) -> Moment | None:
@@ -407,7 +408,7 @@ class Clip:
             key = max(multis, key=lambda m: int(m.detail or 0))
             what = MULTI_KILLS.get(int(key.detail or 0), "Penta kill")
         elif key := first("GAME_END"):
-            what = "Victory" if win else "Defeat"
+            what = END_OF_GAME
         elif key := first("ACE"):
             what = "Ace"
         elif key := first("FIRST_BLOOD"):
@@ -432,12 +433,12 @@ class Clip:
         t = key.t if key else self.start - self.zero
         return f"{what} ({_clock(t)})"
 
-    def to_dict(self, win: bool) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "start": round(self.start, 2),
             "end": round(self.end, 2),
             "zero": round(self.zero, 2),
-            "label": self.label(win),
+            "label": self.label(),
             "moments": [m.to_dict() for m in self.moments],
         }
 
@@ -522,8 +523,8 @@ def describe(pg: PlayerGame, dd: DataDragon) -> tuple[str, str]:
 def write_thumbnail(pg: PlayerGame, settings: Settings, dd: DataDragon) -> Path:
     """Make (or remake) a game's thumbnail. Returns its path relative to the data dir."""
     relative = thumbnail_path(pg)
-    info = thumbnail_info(game_facts(pg, dd), dd)
-    make_thumbnail(info, settings.assets_dir / FONT, settings.data_dir / relative)
+    info = thumbnail_info(game_facts(pg, dd), dd, channel_logo(settings))
+    make_thumbnail(info, Fonts.in_assets(settings.assets_dir), settings.data_dir / relative)
     return relative
 
 
@@ -598,8 +599,7 @@ def plan_video(
 
     transition = settings.render_transition_s
     fonts = Fonts.in_assets(settings.assets_dir)
-    logo = settings.assets_dir / LOGO
-    logo = logo if logo.exists() else None
+    logo = channel_logo(settings)
     sound = src if has_audio else None
     before: list[Piece] = []
     after: list[Piece] = []
@@ -646,9 +646,7 @@ def plan_video(
     starts, length = timeline(pieces, transition)
     first = len(before)
     # YouTube chapters must start at 0:00, so the first one takes in the intro.
-    chapters = [
-        (0.0 if i == 0 else starts[first + i], c.label(pg.win)) for i, c in enumerate(clips)
-    ]
+    chapters = [(0.0 if i == 0 else starts[first + i], c.label()) for i, c in enumerate(clips)]
     return VideoPlan(pieces, clips, chapters, length, facts)
 
 
@@ -715,7 +713,7 @@ def render_game(
         with _workdir(settings) as tmp:
             plan = plan_video(pg, settings, dd, Path(tmp), on_step=on_step)
             r.clips = [
-                c.to_dict(pg.win) | {"at": round(at, 2)}
+                c.to_dict() | {"at": round(at, 2)}
                 for c, (at, _) in zip(plan.clips, plan.chapters, strict=True)
             ]
             if r.edited_at is None:  # edited by hand in the panel: keep them

@@ -65,8 +65,11 @@ accounts have to come from elsewhere (e.g. lolpros.gg).
 5. Everything is joined with 0.5 s crossfades in a single ffmpeg run (1080p60, x264).
 6. Title, description (with YouTube chapters for every clip, runes, spells, build and a
    link to the game in the Twitch recording) and a thumbnail are made from the match
-   data. The thumbnail shows the streamer's name, the champion's splash art, runes,
-   summoner spells, lane and lane opponent, final build, KDA and result.
+   data. The thumbnail is in the title card's look, over the champion's splash art in its
+   own colours: the channel, the streamer's name, the date and patch, champion, lane and
+   lane opponent, keystone and rune trees, summoner spells and the final build.
+   Nothing before the end card gives the result away: the thumbnail, title, description
+   and chapters never show the K/D/A or who won (the last chapter is "End of the game").
 
 The cards are drawn frame by frame in the channel's look (Arcane's Shimmer with a
 cyberpunk HUD) with the fonts in `assets/fonts/` (Chakra Petch and Share Tech Mono, both
