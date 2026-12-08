@@ -20,6 +20,8 @@ GROUPS = ["Riot API", "Twitch", "Choosing games", "Downloads", "Rendering", "Aut
 POSITIONS = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"]
 X264_PRESETS = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower"]
 PIPELINE_STEPS = ["sync", "discover", "download", "render"]
+INTRO_STYLES = ["moment+card", "card", "file", "none"]
+OUTRO_STYLES = ["card", "file", "none"]
 
 
 def _field(default: Any, group: str, help: str, *, extra: dict | None = None, **kw: Any) -> Any:
@@ -118,8 +120,23 @@ class Settings(BaseSettings):
         ge=0,
     )
 
-    render_intro: bool = _field(True, "Rendering", "Start videos with assets/intro.mp4.")
-    render_outro: bool = _field(True, "Rendering", "End videos with assets/outro.mp4.")
+    intro_style: str = _field(
+        "moment+card",
+        "Rendering",
+        "How videos start. moment+card: the game's best play (from minute 16 on, or a triple "
+        "kill or more at any time), then a title card (streamer, champion, matchup, runes, "
+        "spells) with the game's sound going on underneath. card: only the title card. file: "
+        "assets/intro.mp4. none: straight into the first clip.",
+        extra={"choices": INTRO_STYLES},
+    )
+    outro_style: str = _field(
+        "card",
+        "Rendering",
+        "How videos end. card: a 9-second end card with the final numbers and build, and room "
+        "for YouTube's end screen; the game's sound fades out over its first 3 seconds. file: "
+        "assets/outro.mp4. none: they end with the last clip.",
+        extra={"choices": OUTRO_STYLES},
+    )
     render_transition_s: float = _field(
         0.5, "Rendering", "Length of the crossfades between clips (seconds).", gt=0, le=3
     )

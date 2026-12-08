@@ -51,15 +51,34 @@ accounts have to come from elsewhere (e.g. lolpros.gg).
    and checked again against the in-game clock where it starts, in case the broadcast
    skipped or the game paused. Its edges then move to the quietest moment within 2.5 s,
    so cuts don't land mid-word.
-3. Intro, clips and outro are joined with 0.5 s crossfades in a single ffmpeg run
-   (1080p60, x264).
-4. Title, description (with YouTube chapters for every clip, runes, spells, build and a
+3. The video opens with the game's best play: the biggest multi-kill, ace, fight or Baron
+   from minute 16 on (a triple kill or more counts at any time; the end of the game never
+   does, so the result stays a surprise). If nothing qualifies, it opens with the title
+   card. The 4-second title card follows: streamer, champion and lane opponent, keystone
+   and rune trees, summoner spells, date and patch, with the game's sound going on
+   underneath.
+4. After the last clip comes a 9-second end card: result, K/D/A, CS, damage, gold, kill
+   share and the final build, with room on the right for YouTube's end screen (a video
+   and the subscribe button; YouTube's API can't add those, so they're set in YouTube
+   Studio, where "Import from video" copies them from an earlier video). The streamer's
+   sound fades out over its first 3 seconds.
+5. Everything is joined with 0.5 s crossfades in a single ffmpeg run (1080p60, x264).
+6. Title, description (with YouTube chapters for every clip, runes, spells, build and a
    link to the game in the Twitch recording) and a thumbnail are made from the match
    data. The thumbnail shows the streamer's name, the champion's splash art, runes,
    summoner spells, lane and lane opponent, final build, KDA and result.
 
+The cards are drawn frame by frame in the channel's look (Arcane's Shimmer with a
+cyberpunk HUD) with the fonts in `assets/fonts/` (Chakra Petch and Share Tech Mono, both
+under the SIL Open Font License). **Settings → Rendering** can switch back to
+`assets/intro.mp4` and `assets/outro.mp4`, or to no intro and outro.
+
 Icons and splash art come from Riot's Data Dragon and are cached in `data/ddragon/`.
 `highlights thumbnail MATCH_ID` makes a thumbnail again without rendering the video.
+`highlights render --match MATCH_ID --preview [--intro STYLE] [--outro STYLE]` renders a
+game to `data/previews/` without touching its saved video, to try a look.
+`highlights banner` makes the YouTube channel banner (2560x1440, in the cards' look) at
+`data/brand/banner.jpg`.
 
 ### The admin panel
 

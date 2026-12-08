@@ -9,6 +9,7 @@ and its edges are moved to the quietest moment nearby, so cuts don't land mid-wo
 
 import logging
 import re
+import tempfile
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -39,9 +40,24 @@ from highlights.services.discovery import queue_name, twitch_link
 from highlights.services.downloads import DownloadError, check_disk
 from highlights.services.vods import offset_from_clock
 from highlights.video.audio import Loudness
+from highlights.video.cards import (
+    CardError,
+    EndCard,
+    EndCardInfo,
+    Fonts,
+    TitleCard,
+    TitleCardInfo,
+)
 from highlights.video.clock import read_clock
 from highlights.video.frames import FrameError, grab_frame
-from highlights.video.render import Piece, RenderError, probe, render, timeline
+from highlights.video.render import (
+    Piece,
+    RenderError,
+    probe,
+    render,
+    timeline,
+    usable_length,
+)
 from highlights.video.thumbnail import ThumbnailInfo, make_thumbnail
 
 log = logging.getLogger(__name__)
@@ -61,6 +77,21 @@ MERGE_GAP_S = 1.0  # clips closer than this become one
 MIN_CLIP_S = 8.0
 CLOCK_WORKERS = 4
 FONT = "Friz Quadrata Bold BT.ttf"
+LOGO = "shimmeraddict_profile.jpg"  # the channel's picture, on the cards
+
+# The opening: the game's biggest play, from this long before it to this long after.
+HOOK_BEFORE_S = 6.5
+HOOK_AFTER_S = 1.5
+HOOK_WORTH = {"ACE": 9, "FIRST_BLOOD": 5, "KILL": 4}  # a multi-kill is worth 10 per kill
+HOOK_OBJECTIVES = {"BARON_NASHOR": 7, "ELDER_DRAGON": 7, "ATAKHAN": 6}
+MIN_HOOK_WORTH = 8  # e.g. a double kill, an ace, two kills in a fight; less: no opening
+HOOK_FROM_S = 16 * 60  # earlier plays are too early to open with...
+HOOK_ANYTIME_KILLS = 3  # ...unless they're a triple kill or more
+TITLE_CARD_S = 4.0
+# YouTube's end screen can use the last 5-20 seconds. The card hides the streamer talking
+# after the game, so it's short and their sound fades out over its first seconds.
+END_CARD_S = 9.0
+END_CARD_SOUND_S = 3.0
 
 POSITIONS = {
     "TOP": "TOP",
@@ -222,6 +253,65 @@ def thumbnail_info(facts: GameFacts, dd: DataDragon) -> ThumbnailInfo:
         spells=tuple(s for s in spells if s is not None),
         items=tuple(dd.item_icon(i) for i in _items(me)),
         patch=facts.patch,
+    )
+
+
+def title_card_info(facts: GameFacts, dd: DataDragon, logo: Path | None) -> TitleCardInfo:
+    me = facts.me
+    keystone, primary, secondary = _runes(me)
+    trees = [dd.rune_name(r) for r in (primary, secondary) if r]
+    spell_ids = [me.get(k, 0) for k in ("summoner1Id", "summoner2Id")]
+    spells = [dd.spell_icon(s) for s in spell_ids]
+    spell_names = [dd.spell_name(s) for s in spell_ids]
+    return TitleCardInfo(
+        streamer=facts.streamer,
+        champion=facts.champion,
+        position=facts.position,
+        splash=dd.splash(me["championName"]),
+        day=facts.day,
+        patch=facts.patch,
+        queue=facts.queue,
+        champion_icon=dd.champion_icon(me["championName"]),
+        enemy=facts.enemy,
+        enemy_icon=dd.champion_icon(facts.opponent["championName"]) if facts.opponent else None,
+        logo=logo,
+        keystone=dd.rune_icon(keystone) if keystone else None,
+        keystone_name=dd.rune_name(keystone) if keystone else None,
+        secondary_tree=dd.rune_icon(secondary) if secondary else None,
+        trees=tuple(t for t in trees if t),
+        spells=tuple(s for s in spells if s is not None),
+        spell_names=tuple(n for n in spell_names if n),
+    )
+
+
+def end_card_info(
+    facts: GameFacts, pg: PlayerGame, dd: DataDragon, logo: Path | None
+) -> EndCardInfo:
+    me = facts.me
+    keystone, _, secondary = _runes(me)
+    spells = (dd.spell_icon(me.get("summoner1Id", 0)), dd.spell_icon(me.get("summoner2Id", 0)))
+    share = (me.get("challenges") or {}).get("killParticipation")
+    return EndCardInfo(
+        streamer=facts.streamer,
+        champion=facts.champion,
+        position=facts.position,
+        splash=dd.splash(me["championName"]),
+        win=facts.win,
+        kills=pg.kills,
+        deaths=pg.deaths,
+        assists=pg.assists,
+        cs=me.get("totalMinionsKilled", 0) + me.get("neutralMinionsKilled", 0),
+        damage=me.get("totalDamageDealtToChampions", 0),
+        gold=me.get("goldEarned", 0),
+        vision=me.get("visionScore", 0),
+        duration_s=pg.match.duration_s,
+        kill_share=float(share) if isinstance(share, (int, float)) else None,
+        enemy=facts.enemy,
+        items=tuple(dd.item_icon(i) for i in _items(me)),
+        keystone=dd.rune_icon(keystone) if keystone else None,
+        secondary_tree=dd.rune_icon(secondary) if secondary else None,
+        spells=tuple(s for s in spells if s is not None),
+        logo=logo,
     )
 
 
@@ -414,9 +504,9 @@ def plan_clips(
 # -- rendering ------------------------------------------------------------------------
 
 
-def _asset(settings: Settings, name: str, wanted: bool) -> Piece | None:
+def _asset(settings: Settings, name: str) -> Piece | None:
     path = settings.assets_dir / name
-    if not wanted or not path.exists():
+    if not path.exists():
         return None
     duration, has_audio = probe(path)
     return Piece(path, duration, has_audio=has_audio)
@@ -439,12 +529,172 @@ def write_thumbnail(pg: PlayerGame, settings: Settings, dd: DataDragon) -> Path:
     return relative
 
 
+def best_moment(clips: list[Clip]) -> float | None:
+    """Where the game's biggest play happens in the file (a multi-kill, an ace, a fight
+    with several kills, a Baron), for the opening of the video. None if nothing stands out.
+    Only plays from minute 16 on count, unless they're a triple kill or more. The end of
+    the game is left out: it would give the result away."""
+    best: tuple[float, float] | None = None  # (worth, position)
+    for c in clips:
+        kills = [m.t for m in c.moments if m.kind == "KILL"]
+        for m in c.moments:
+            multi = int(m.detail) if m.kind == "MULTI_KILL" and (m.detail or "").isdigit() else 0
+            if m.t < HOOK_FROM_S and multi < HOOK_ANYTIME_KILLS:
+                continue
+            if multi:
+                worth = 10.0 * multi
+            elif m.kind == "OBJECTIVE":
+                worth = HOOK_OBJECTIVES.get(m.detail or "", 0)
+            else:
+                worth = HOOK_WORTH.get(m.kind, 0)
+            if not worth:
+                continue
+            worth += 2 * sum(1 for k in kills if 0 < m.t - k <= 10)  # part of a fight
+            if best is None or worth > best[0]:
+                best = (worth, c.zero + m.t)
+    if best is None or best[0] < MIN_HOOK_WORTH:
+        return None
+    return best[1]
+
+
+@dataclass
+class VideoPlan:
+    pieces: list[Piece]
+    clips: list[Clip]
+    chapters: list[tuple[float, str]]  # (position in the video, title)
+    length: float
+    facts: GameFacts
+
+
+def plan_video(
+    pg: PlayerGame,
+    settings: Settings,
+    dd: DataDragon,
+    workdir: Path,
+    *,
+    intro: str | None = None,
+    outro: str | None = None,
+    on_step: Callable[[str], None] | None = None,
+) -> VideoPlan:
+    """Everything that goes into a game's video, in order. Cards are made in `workdir`."""
+    intro = intro or settings.intro_style
+    outro = outro or settings.outro_style
+    step = on_step or (lambda _: None)
+    d = pg.download
+    if d is None or d.status != DownloadStatus.DONE or d.game_zero_s is None:
+        raise RenderFailed(f"{pg.match_id} hasn't been downloaded")
+    src = settings.data_dir / d.path
+    if not src.exists():
+        raise RenderFailed(f"{d.path} is missing")
+    if not pg.moments:
+        raise RenderFailed("The game has no moments (no timeline?)")
+
+    step("Planning the clips")
+    facts = game_facts(pg, dd)
+    source_duration, has_audio = probe(src)
+    loudness = Loudness.of(src) if has_audio else None
+    moments = [Moment.from_dict(m) for m in pg.moments]
+    clips = plan_clips(moments, src, d.game_zero_s, source_duration, loudness)
+    if not clips:
+        raise RenderFailed("No clips")
+
+    transition = settings.render_transition_s
+    fonts = Fonts.in_assets(settings.assets_dir)
+    logo = settings.assets_dir / LOGO
+    logo = logo if logo.exists() else None
+    sound = src if has_audio else None
+    before: list[Piece] = []
+    after: list[Piece] = []
+
+    if intro == "file":
+        before += [p for p in [_asset(settings, "intro.mp4")] if p]
+    elif intro in ("moment+card", "card"):
+        hook = best_moment(clips) if intro == "moment+card" else None
+        step("Making the title card")
+        card = workdir / "title.mp4"
+        TitleCard(title_card_info(facts, dd, logo), fonts, TITLE_CARD_S).write(card)
+        if hook is not None:
+            start = max(0.0, hook - HOOK_BEFORE_S)
+            end = min(source_duration, hook + HOOK_AFTER_S)
+            before.append(Piece(src, end - start, start, has_audio))
+            # The fight's sound goes on under the card, without a jump in the crossfade.
+            sound_at = start + usable_length(end - start) - transition
+        else:
+            # The first clip's sound starts under the card and runs on into the clip.
+            sound_at = max(0.0, clips[0].start - usable_length(TITLE_CARD_S) + transition)
+        before.append(
+            Piece(card, TITLE_CARD_S, has_audio=False, audio_from=sound, audio_start=sound_at)
+        )
+
+    if outro == "file":
+        after += [p for p in [_asset(settings, "outro.mp4")] if p]
+    elif outro == "card":
+        step("Making the end card")
+        card = workdir / "end.mp4"
+        EndCard(end_card_info(facts, pg, dd, logo), fonts, END_CARD_S).write(card)
+        last = clips[-1]
+        after.append(
+            Piece(
+                card,
+                END_CARD_S,
+                has_audio=False,
+                audio_from=sound,  # the streamer after the game, fading out, then silence
+                audio_start=last.start + usable_length(last.duration) - transition,
+                fade_out=(0.0, END_CARD_SOUND_S),
+            )
+        )
+
+    pieces = [*before, *(Piece(src, c.duration, c.start, has_audio) for c in clips), *after]
+    starts, length = timeline(pieces, transition)
+    first = len(before)
+    # YouTube chapters must start at 0:00, so the first one takes in the intro.
+    chapters = [
+        (0.0 if i == 0 else starts[first + i], c.label(pg.win)) for i, c in enumerate(clips)
+    ]
+    return VideoPlan(pieces, clips, chapters, length, facts)
+
+
+def _workdir(settings: Settings) -> tempfile.TemporaryDirectory:
+    """Scratch space for the cards, on the same disk as the videos."""
+    base = settings.data_dir / "tmp"
+    base.mkdir(parents=True, exist_ok=True)
+    return tempfile.TemporaryDirectory(dir=base)
+
+
+def preview_game(
+    pg: PlayerGame,
+    settings: Settings,
+    dd: DataDragon,
+    out: Path,
+    *,
+    intro: str | None = None,
+    outro: str | None = None,
+    on_step: Callable[[str], None] | None = None,
+    on_progress: Callable[[float, float], None] | None = None,
+) -> VideoPlan:
+    """Render a game's video to `out` with the given styles, leaving its saved video and
+    the database alone: to try a look before making it the default."""
+    with _workdir(settings) as tmp:
+        plan = plan_video(pg, settings, dd, Path(tmp), intro=intro, outro=outro, on_step=on_step)
+        check_disk(out.parent, plan.length * BYTES_PER_SECOND, settings.min_free_disk_gb)
+        render(
+            plan.pieces,
+            out,
+            transition=settings.render_transition_s,
+            preset=settings.render_preset,
+            crf=settings.render_crf,
+            on_progress=on_progress,
+        )
+    return plan
+
+
 def render_game(
     session: Session,
     pg: PlayerGame,
     settings: Settings,
     dd: DataDragon,
     on_progress: Callable[[float, float], None] | None = None,
+    on_step: Callable[[str], None] | None = None,
 ) -> Render:
     """Render one downloaded game. Records the outcome either way."""
     d = pg.download
@@ -464,58 +714,44 @@ def render_game(
     session.commit()
 
     try:
-        src = settings.data_dir / d.path
-        if not src.exists():
-            raise RenderFailed(f"{d.path} is missing")
-        if not pg.moments:
-            raise RenderFailed("The game has no moments (no timeline?)")
-        facts = game_facts(pg, dd)
-        source_duration, has_audio = probe(src)
-        loudness = Loudness.of(src) if has_audio else None
-        moments = [Moment.from_dict(m) for m in pg.moments]
-        clips = plan_clips(moments, src, d.game_zero_s, source_duration, loudness)
-        if not clips:
-            raise RenderFailed("No clips")
+        with _workdir(settings) as tmp:
+            plan = plan_video(pg, settings, dd, Path(tmp), on_step=on_step)
+            r.clips = [
+                c.to_dict(pg.win) | {"at": round(at, 2)}
+                for c, (at, _) in zip(plan.clips, plan.chapters, strict=True)
+            ]
+            if r.edited_at is None:  # edited by hand in the panel: keep them
+                r.title = make_title(plan.facts)
+                r.description = make_description(plan.facts, pg, plan.chapters, dd)
+            r.thumbnail_path = write_thumbnail(pg, settings, dd).as_posix()
+            session.commit()
 
-        intro = _asset(settings, "intro.mp4", settings.render_intro)
-        outro = _asset(settings, "outro.mp4", settings.render_outro)
-        pieces = [Piece(src, c.duration, c.start, has_audio) for c in clips]
-        pieces = [p for p in (intro, *pieces, outro) if p is not None]
-        starts, length = timeline(pieces, settings.render_transition_s)
-        first = 1 if intro else 0
-        # YouTube chapters must start at 0:00, so the first one takes in the intro.
-        chapters = [
-            (0.0 if i == 0 else starts[first + i], c.label(pg.win)) for i, c in enumerate(clips)
-        ]
-
-        r.clips = [
-            c.to_dict(pg.win) | {"at": round(at, 2)}
-            for c, (at, _) in zip(clips, chapters, strict=True)
-        ]
-        if r.edited_at is None:  # edited by hand in the panel: keep them
-            r.title = make_title(facts)
-            r.description = make_description(facts, pg, chapters, dd)
-        r.thumbnail_path = write_thumbnail(pg, settings, dd).as_posix()
-        session.commit()
-
-        out.parent.mkdir(parents=True, exist_ok=True)
-        check_disk(out.parent, length * BYTES_PER_SECOND, settings.min_free_disk_gb)
-        began = time.monotonic()
-        render(
-            pieces,
-            out,
-            transition=settings.render_transition_s,
-            preset=settings.render_preset,
-            crf=settings.render_crf,
-            on_progress=on_progress,
-        )
+            out.parent.mkdir(parents=True, exist_ok=True)
+            check_disk(out.parent, plan.length * BYTES_PER_SECOND, settings.min_free_disk_gb)
+            began = time.monotonic()
+            render(
+                plan.pieces,
+                out,
+                transition=settings.render_transition_s,
+                preset=settings.render_preset,
+                crf=settings.render_crf,
+                on_progress=on_progress,
+            )
         r.encode_s = round(time.monotonic() - began, 1)
         r.duration_s = round(probe(out)[0], 2)
         r.size_bytes = out.stat().st_size
         r.status = RenderStatus.DONE
         r.review_status = ReviewStatus.PENDING  # a new video: look at it again
         r.reviewed_at = None
-    except (RenderFailed, RenderError, DownloadError, FrameError, httpx.HTTPError, OSError) as exc:
+    except (
+        RenderFailed,
+        RenderError,
+        CardError,
+        DownloadError,
+        FrameError,
+        httpx.HTTPError,
+        OSError,
+    ) as exc:
         r.status = RenderStatus.FAILED
         r.error = str(exc)[:300]
     except BaseException:

@@ -2,7 +2,8 @@
 
 Each piece is read with its own input (-ss before -i only decodes from the keyframe
 before it), brought to 1920x1080 at 60 fps with 48 kHz stereo sound (silence for pieces
-without sound, like the intro), and chained with xfade / acrossfade.
+without sound, or the sound of another file, like the game's under a card), and chained
+with xfade / acrossfade.
 """
 
 import contextlib
@@ -27,6 +28,12 @@ class Piece:
     duration: float
     start: float | None = None  # None: from the beginning of the file
     has_audio: bool = True
+    # Sound from another file (e.g. the game's, under a card), from this position.
+    audio_from: Path | None = None
+    audio_start: float = 0.0
+    volume: float = 1.0
+    # (from, seconds): the sound fades out there, and is silent after.
+    fade_out: tuple[float, float] | None = None
 
 
 def probe(path: Path) -> tuple[float, bool]:
@@ -52,7 +59,7 @@ def probe(path: Path) -> tuple[float, bool]:
     return float(info["format"]["duration"]), has_audio
 
 
-def _usable(duration: float) -> float:
+def usable_length(duration: float) -> float:
     """A piece's length in whole frames, minus one frame of margin, so a crossfade never
     starts after the piece has ended."""
     return math.floor(duration * FPS) / FPS - 1 / FPS
@@ -65,7 +72,7 @@ def timeline(pieces: list[Piece], transition: float) -> tuple[list[float], float
     for i, p in enumerate(pieces):
         start = length - transition if i else 0.0
         starts.append(start)
-        length = start + _usable(p.duration)
+        length = start + usable_length(p.duration)
     return starts, length
 
 
@@ -84,7 +91,18 @@ def build_command(
         args += ["-t", f"{p.duration:.3f}", "-i", str(p.path)]
         video_in = n_inputs
         n_inputs += 1
-        if p.has_audio:
+        if p.audio_from is not None:
+            args += [
+                "-ss",
+                f"{p.audio_start:.3f}",
+                "-t",
+                f"{p.duration:.3f}",
+                "-i",
+                str(p.audio_from),
+            ]
+            audio_in = f"{n_inputs}:a:0"
+            n_inputs += 1
+        elif p.has_audio:
             audio_in = f"{video_in}:a:0"
         else:
             args += ["-f", "lavfi", "-t", f"{p.duration:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
@@ -92,15 +110,21 @@ def build_command(
             n_inputs += 1
         # Sound and picture are cut to the same whole number of frames, or they would drift
         # apart a little more with every crossfade.
-        usable = _usable(p.duration)
+        usable = usable_length(p.duration)
         filters.append(
             f"[{video_in}:v:0]scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,"
             f"pad={WIDTH}:{HEIGHT}:-1:-1,setsar=1,setpts=PTS-STARTPTS,fps={FPS},"
             f"trim=end_frame={round(usable * FPS)},format=yuv420p[v{i}]"
         )
+        shape = ""
+        if p.volume != 1.0:
+            shape += f",volume={p.volume:.3f}"
+        if p.fade_out:
+            at, length = p.fade_out
+            shape += f",afade=t=out:st={at:.3f}:d={length:.3f}"
         filters.append(
             f"[{audio_in}]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,"
-            f"asetpts=PTS-STARTPTS,apad,atrim=end={usable:.6f}[a{i}]"
+            f"asetpts=PTS-STARTPTS,apad,atrim=end={usable:.6f}{shape}[a{i}]"
         )
 
     video, audio = "v0", "a0"

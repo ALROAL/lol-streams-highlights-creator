@@ -3,6 +3,7 @@
 import contextlib
 import functools
 import logging
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
@@ -15,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from highlights import progress as job_progress
-from highlights.config import get_settings
+from highlights.config import INTRO_STYLES, OUTRO_STYLES, get_settings
 from highlights.db import session_scope
 from highlights.ddragon import DataDragon
 from highlights.models import (
@@ -54,9 +55,12 @@ from highlights.services.discovery import (
 )
 from highlights.services.downloads import download_game, games_to_download
 from highlights.services.render import (
+    LOGO,
+    RenderFailed,
     game_facts,
     games_to_render,
     make_title,
+    preview_game,
     render_game,
     write_thumbnail,
 )
@@ -64,7 +68,10 @@ from highlights.services.seed import seed_from_file
 from highlights.services.sync import fetch_moments, sync_account
 from highlights.services.vods import VodReport, check_games, place_games, sync_vods
 from highlights.twitch import TwitchAuthError, TwitchClient, TwitchError
+from highlights.video.banner import make_banner
+from highlights.video.cards import CardError, Fonts
 from highlights.video.frames import BroadcastReader
+from highlights.video.render import RenderError
 
 app = typer.Typer(no_args_is_help=True, help="League of Legends stream highlights.")
 streamer_app = typer.Typer(no_args_is_help=True, help="Twitch streamers.")
@@ -521,11 +528,34 @@ def render(
         str | None, typer.Option(help="Only this match (renders it again if it has a video)")
     ] = None,
     dry_run: Annotated[bool, typer.Option(help="Only list what would be rendered")] = False,
+    preview: Annotated[
+        bool,
+        typer.Option(
+            help="With --match: render to data/previews/ instead, leaving the game's video "
+            "and the database alone (to try --intro / --outro)"
+        ),
+    ] = False,
+    intro: Annotated[
+        str | None, typer.Option(help=f"Intro style for this run: {', '.join(INTRO_STYLES)}")
+    ] = None,
+    outro: Annotated[
+        str | None, typer.Option(help=f"Outro style for this run: {', '.join(OUTRO_STYLES)}")
+    ] = None,
 ) -> None:
     """Make highlight videos of the downloaded games (newest first)."""
     from rich.progress import BarColumn, Progress, TextColumn, TimeElapsedColumn
 
     settings = get_settings()
+    if intro and intro not in INTRO_STYLES:
+        fail(f"--intro must be one of {', '.join(INTRO_STYLES)}")
+    if outro and outro not in OUTRO_STYLES:
+        fail(f"--outro must be one of {', '.join(OUTRO_STYLES)}")
+    if preview and not match:
+        fail("--preview needs --match")
+    if (intro or outro) and not preview:
+        settings = settings.model_copy(
+            update={k: v for k, v in (("intro_style", intro), ("outro_style", outro)) if v}
+        )
     with session_scope() as session, DataDragon(settings.data_dir / "ddragon") as dd:
         if match:
             pg = downloaded_game(session, match)
@@ -583,7 +613,28 @@ def render(
                     )
                     job_progress.report(f"Encoding {label}", done, total)
 
-                r = render_game(session, pg, settings, dd, on_progress)
+                def on_step(what: str, task=task, progress=progress, label=label) -> None:
+                    progress.update(task, description=f"{what.lower()}")
+                    job_progress.report(f"{what}: {label}", 0, None)
+
+                if preview:
+                    out = settings.data_dir / "previews" / f"{pg.match_id}.mp4"
+                    began = time.monotonic()
+                    try:
+                        plan = preview_game(
+                            pg, settings, dd, out, intro=intro, outro=outro,
+                            on_step=on_step, on_progress=on_progress,
+                        )  # fmt: skip
+                    except (RenderFailed, RenderError, CardError, OSError) as exc:
+                        fail(f"{game_label(pg)}: {exc}")
+                    where = out.relative_to(settings.data_dir).as_posix()
+                    console.print(
+                        f"[green]✓[/green] Preview → {where}"
+                        f": {hms(plan.length)}, {len(plan.clips)} clips, made in "
+                        f"{hms(time.monotonic() - began)}. The game's video wasn't changed."
+                    )
+                    return
+                r = render_game(session, pg, settings, dd, on_progress, on_step)
             if r.error:
                 console.print(f"[yellow]✗ {game_label(pg)}: {r.error}[/yellow]")
                 continue
@@ -607,6 +658,22 @@ def thumbnail(match: Annotated[str, typer.Argument(help="A downloaded match")]) 
         if pg.render:
             pg.render.thumbnail_path = path.as_posix()
         console.print(f"Thumbnail: {path.as_posix()}")
+
+
+@app.command("banner")
+def banner(
+    seed: Annotated[int, typer.Option(help="Another number places the drops differently")] = 3,
+) -> None:
+    """Make the YouTube channel banner (2560x1440, in the look of the video cards)."""
+    settings = get_settings()
+    logo = settings.assets_dir / LOGO
+    out = settings.data_dir / "brand" / "banner.jpg"
+    started = time.monotonic()
+    make_banner(Fonts.in_assets(settings.assets_dir), logo if logo.exists() else None, out, seed)
+    console.print(
+        f"✓ Banner → {out.relative_to(settings.data_dir).as_posix()} "
+        f"({out.stat().st_size / 1e6:.1f} MB, {time.monotonic() - started:.0f} s)"
+    )
 
 
 @app.command("videos")
