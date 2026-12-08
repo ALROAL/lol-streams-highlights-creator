@@ -261,9 +261,7 @@ def title_card_info(facts: GameFacts, dd: DataDragon, logo: Path | None) -> Titl
     me = facts.me
     keystone, primary, secondary = _runes(me)
     trees = [dd.rune_name(r) for r in (primary, secondary) if r]
-    spell_ids = [me.get(k, 0) for k in ("summoner1Id", "summoner2Id")]
-    spells = [dd.spell_icon(s) for s in spell_ids]
-    spell_names = [dd.spell_name(s) for s in spell_ids]
+    spells = [dd.spell_icon(me.get(k, 0)) for k in ("summoner1Id", "summoner2Id")]
     return TitleCardInfo(
         streamer=facts.streamer,
         champion=facts.champion,
@@ -281,7 +279,6 @@ def title_card_info(facts: GameFacts, dd: DataDragon, logo: Path | None) -> Titl
         secondary_tree=dd.rune_icon(secondary) if secondary else None,
         trees=tuple(t for t in trees if t),
         spells=tuple(s for s in spells if s is not None),
-        spell_names=tuple(n for n in spell_names if n),
     )
 
 

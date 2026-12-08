@@ -75,7 +75,6 @@ class TitleCardInfo:
     secondary_tree: Path | None = None
     trees: tuple[str, ...] = ()  # primary and secondary rune trees, by name
     spells: tuple[Path, ...] = ()
-    spell_names: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -538,11 +537,6 @@ def _shade_left(strength: float = 235, reach: float = 0.66, bottom: float = 0.0)
     return layer
 
 
-def _vertical(text: str, font: ImageFont.FreeTypeFont, fill) -> Image.Image:
-    layer, _ = _text(text, font, fill, spacing=6)
-    return layer.rotate(90, expand=True)
-
-
 # -- title card ------------------------------------------------------------------------
 
 
@@ -584,7 +578,7 @@ class TitleCard(Card):
             _text((info.enemy or "").upper(), _font(str(f.semi), 44), MUTED) if info.enemy else None
         )
 
-        # Runes and summoner spells: an icon, a name and what it is underneath.
+        # Runes (icon, name, trees underneath) and summoner spells (icons and a label).
         name_font, what_font = _font(str(f.semi), 40), _font(str(f.mono), 21)
         self.keystone = _round_icon(info.keystone, 76, HOT, ring_width=3) if info.keystone else None
         self.secondary = (
@@ -601,18 +595,12 @@ class TitleCard(Card):
             else None
         )
         self.spells = [_slot(p, 58, HEX, pad=8) for p in info.spells[:2]]
-        self.spell_names = (
-            _text("  +  ".join(info.spell_names[:2]).upper(), name_font, WHITE)
-            if info.spell_names
-            else None
-        )
         self.spells_what = _text("SUMMONER SPELLS", what_font, MUTED, spacing=3)
+        top, bottom = what_font.getbbox("SUMMONER SPELLS")[1::2]
+        self.spells_what_mid = (top + bottom) / 2
 
         footer = f"PATCH {info.patch}  //  {info.queue.upper()}  //  LIVE ON TWITCH"
         self.footer = _text(footer, _font(str(f.mono), 24), MUTED, spacing=3)
-        self.side = _vertical(
-            f"ZAUN // UNDERCITY // SHIMMER-{info.patch}", _font(str(f.mono), 18), (*MUTED,)
-        )
         self.live = _text("LIVE FROM THE STREAMS", _font(str(f.mono), 22), LIME, spacing=2)
         self.rec_dot = Image.new("RGBA", (36, 36), (0, 0, 0, 0))
         ImageDraw.Draw(self.rec_dot).ellipse((12, 12, 24, 24), fill=(*HOT, 255))
@@ -626,7 +614,6 @@ class TitleCard(Card):
         img = self.air.light(self.back.frame(t / T), t).convert("RGBA")
         img.alpha_composite(self.shade)
         _put(img, self.brackets, (0, 0), _ease(_ramp(t, 0.05, 0.4)))
-        _put(img, self.side, (W - 78, (H - self.side.height) // 2), 0.6 * _ease(_ramp(t, 0.3, 0.5)))
 
         a = _ease(_ramp(t, 0.1, 0.4))
         if self.logo:
@@ -719,12 +706,9 @@ class TitleCard(Card):
         for slot in self.spells:
             _put(img, slot, (x - 8, y + 9 - 8), k)
             x += 58 + 10
-        x += 18
-        if self.spell_names:
-            layer, pad = self.spell_names
-            _put(img, layer, (x - pad, y - 2 - pad), k)
-        layer, pad = self.spells_what
-        _put(img, layer, (x - pad, y + 50 - pad), k)
+        x += 14
+        layer, pad = self.spells_what  # level with the middle of the icons
+        _put(img, layer, (x - pad, y + 9 + 29 - self.spells_what_mid - pad), k)
 
 
 # -- end card --------------------------------------------------------------------------
