@@ -9,6 +9,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
+from highlights.video.cards import short_date
+
 SIZE = (1280, 720)
 MARGIN = 44
 GOLD = (200, 170, 110)
@@ -91,7 +93,7 @@ def make_thumbnail(info: ThumbnailInfo, font: Path, out: Path) -> None:
     f = _font(font, 62, champ, 720)
     draw.text((MARGIN + 4, y), champ, font=f, fill=GOLD, stroke_width=4, stroke_fill="black")
     y += f.getbbox(champ)[3] + 14
-    sub = f"STREAM HIGHLIGHTS  •  {info.day:%d/%m/%Y}"
+    sub = f"STREAM HIGHLIGHTS  •  {short_date(info.day)}"
     f = _font(font, 30, sub, 720)
     draw.text((MARGIN + 6, y), sub, font=f, fill=WHITE, stroke_width=3, stroke_fill="black")
     if info.patch:

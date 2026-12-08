@@ -467,17 +467,9 @@ def _glitch_amount(t: float, length: float, spikes: tuple[float, ...] = ()) -> f
 MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
 
 
-def _day(d: date) -> str:
-    """DEC 07 2026: reads the same everywhere (07.12 is July 12 in the US)."""
+def short_date(d: date) -> str:
+    """DEC 07 2026: reads the same everywhere (07/12 is July 12 in the US)."""
     return f"{MONTHS[d.month - 1]} {d.day:02d} {d.year}"
-
-
-def _timecode(t: float) -> str:
-    frames = round(t * FPS)
-    seconds, frame = divmod(frames, FPS)
-    minutes, seconds = divmod(seconds, 60)
-    hours, minutes = divmod(minutes, 60)
-    return f"{hours:02d}:{minutes:02d}:{seconds:02d}:{frame:02d}"
 
 
 class _Writer:
@@ -572,7 +564,7 @@ class TitleCard(Card):
 
         # The headline.
         self.kicker = _text(
-            f"STREAM HIGHLIGHTS // {_day(info.day)}", _font(str(f.mono), 30), HOT, spacing=5
+            f"STREAM HIGHLIGHTS // {short_date(info.day)}", _font(str(f.mono), 30), HOT, spacing=5
         )
         name = info.streamer.upper()
         name_font = _fit(f.title, 176, name, 1120)
@@ -621,7 +613,7 @@ class TitleCard(Card):
         self.side = _vertical(
             f"ZAUN // UNDERCITY // SHIMMER-{info.patch}", _font(str(f.mono), 18), (*MUTED,)
         )
-        self.mono_small = _font(str(f.mono), 22)
+        self.live = _text("LIVE FROM THE STREAMS", _font(str(f.mono), 22), LIME, spacing=2)
         self.rec_dot = Image.new("RGBA", (36, 36), (0, 0, 0, 0))
         ImageDraw.Draw(self.rec_dot).ellipse((12, 12, 24, 24), fill=(*HOT, 255))
         halo = self.rec_dot.getchannel("A").filter(ImageFilter.GaussianBlur(4))
@@ -644,10 +636,10 @@ class TitleCard(Card):
         layer, pad = self.tagline
         _put(img, layer, (M + 102 - pad, 122 - pad), a)
 
-        # Top right: a running timecode and a blinking REC.
-        code, pad = _text(f"REC   SA//{_timecode(t)}", self.mono_small, LIME, spacing=2)
-        cx = W - M - code.width + pad
-        _put(img, code, (cx, 84 - pad), a)
+        # Top right, with a blinking dot.
+        layer, pad = self.live
+        cx = W - M - layer.width + pad
+        _put(img, layer, (cx, 84 - pad), a)
         if int(t * 2) % 2 == 0:
             _put(img, self.rec_dot, (cx - 30, 84 - 9), a)
 

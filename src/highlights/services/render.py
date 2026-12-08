@@ -47,6 +47,7 @@ from highlights.video.cards import (
     Fonts,
     TitleCard,
     TitleCardInfo,
+    short_date,
 )
 from highlights.video.clock import read_clock
 from highlights.video.frames import FrameError, grab_frame
@@ -320,7 +321,7 @@ def make_title(facts: GameFacts) -> str:
     matchup = f"{facts.champion} {facts.position}"
     if facts.enemy:
         matchup += f" vs {facts.enemy}"
-    day = f"[{facts.day:%d/%m/%Y}]"
+    day = f"[{short_date(facts.day).title()}]"  # [Dec 07 2026]
     title = f"{facts.streamer} | {matchup} | Stream Highlights {day}"
     if len(title) > 100:
         title = f"{facts.streamer} | {matchup} {day}"
