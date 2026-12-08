@@ -46,29 +46,16 @@ POOL = [
     (2490, 830, 20), (2040, 770, 16), (2530, 765, 12), (2190, 880, 12), (2395, 882, 9),
     (2008, 832, 8), (2548, 850, 7), (2275, 862, 6),
 ]  # fmt: skip
-# Left: a smear of spilled Shimmer (made by _smear) with two drops run into its edges, and
-# beads flung off it, small to middling.
+# Left: one round drop on its own, smaller than the pool, and beads around it.
 BEADS = [
-    (295, 858, 14), (180, 772, 12),
-    (120, 735, 28), (330, 718, 20), (468, 752, 24), (40, 790, 15), (486, 880, 12),
-    (240, 915, 11), (395, 906, 8), (95, 912, 7), (262, 696, 6), (420, 690, 5),
+    (300, 800, 80),
+    (120, 735, 28), (175, 845, 22), (350, 690, 18), (468, 752, 24), (180, 772, 12),
+    (40, 790, 15), (486, 880, 12), (240, 915, 11), (395, 906, 8), (95, 912, 7), (262, 696, 6),
+    (420, 690, 5),
 ]  # fmt: skip
 FLOW = 10.0  # px: how far apart drops can be and still flow together; the necks' roundness
 
 Ball = tuple[float, float, float]  # x, y, radius
-
-
-def _smear() -> list[Ball]:
-    """A streak of spilled Shimmer, as one shape: the union of drops along a gentle
-    curve, thick in the middle and thin at both ends, with a few bulges."""
-    (x0, y0), (x1, y1), (x2, y2) = (60, 858), (250, 765), (440, 826)
-    drops = []
-    for t in np.linspace(0, 1, 400):  # about a pixel apart: a smooth surface
-        x = (1 - t) ** 2 * x0 + 2 * (1 - t) * t * x1 + t**2 * x2
-        y = (1 - t) ** 2 * y0 + 2 * (1 - t) * t * y1 + t**2 * y2
-        r = 14 + 28 * np.sin(np.pi * t) ** 0.6 * (1 + 0.2 * np.sin(12 * t + 1))
-        drops.append((float(x), float(y), float(r)))
-    return drops
 
 
 def _c(rgb) -> np.ndarray:
@@ -186,19 +173,16 @@ def _floor(rng, X: np.ndarray, Y: np.ndarray) -> np.ndarray:
     return floor.astype(np.float32)
 
 
-def _drops(rng) -> list[list[Ball]]:
-    """Every shape of liquid: most are one drop, the smear is many."""
+def _drops(rng) -> list[Ball]:
     placed = [(float(x), float(y), float(r)) for x, y, r in POOL + BEADS]
-    smear = _smear()
-    shapes = [[b] for b in placed] + [smear]
+    drops = list(placed)
 
     def outside_name(x: float, y: float) -> bool:
         """Not over the name, nor on or right next to a placed drop (it would dent it)."""
         if SX0 - 30 < x < SX0 + SAFE_W + 30 and SY0 - 20 < y < SY0 + SAFE_H + 20:
             return False
         return all(
-            np.hypot(x - cx, (y - cy) / float(_squash(cy))) > cr + 4 * FLOW
-            for cx, cy, cr in placed + smear
+            np.hypot(x - cx, (y - cy) / float(_squash(cy))) > cr + 4 * FLOW for cx, cy, cr in placed
         )
 
     def scatter(n, y_range, r_range, keep=outside_name):
@@ -206,46 +190,35 @@ def _drops(rng) -> list[list[Ball]]:
         while count < n:
             x, y = rng.uniform(-40, BW + 40), rng.uniform(*y_range)
             if keep(x, y):
-                shapes.append([(x, y, rng.uniform(*r_range) * float(_floor_scale(y)))])
+                drops.append((x, y, rng.uniform(*r_range) * float(_floor_scale(y))))
                 count += 1
 
     scatter(16, (40, 470), (22, 60))  # far away: soft
     scatter(26, (470, 1100), (10, 42))  # around the name
     scatter(380, (0, BH), (1.6, 5.0))  # spray
     # Close to us, very out of focus.
-    for x, y, r in ((120, 1290, 170), (560, 1420, 120), (2440, 1300, 190), (1990, 1430, 110),
-                    (1330, 1520, 150), (870, 1240, 60), (1750, 1220, 70)):  # fmt: skip
-        shapes.append([(x, y, r)])
-    return shapes
+    drops += [(120, 1290, 170), (560, 1420, 120), (2440, 1300, 190), (1990, 1430, 110),
+              (1330, 1520, 150), (870, 1240, 60), (1750, 1220, 70)]  # fmt: skip
+    return drops
 
 
-def _shimmer(shapes: list[list[Ball]]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The liquid, lit like it glows. A point's depth inside it is the smooth minimum of
-    its distances to the shapes' edges, so shapes that touch flow into one with a rounded
-    neck. Within a shape (a union of drops) it's the plain minimum: a streak of drops
-    becomes one rounded ridge. Returns colour, coverage and thickness (0-1)."""
-    total = np.zeros((BH, BW), np.float32)  # sum of exp(-distance to a shape's edge / FLOW)
-    radius = np.zeros((BH, BW), np.float32)  # the same, weighting the nearest drop's radius
-    for balls in shapes:
-        margin = 6 * FLOW
-        x0 = max(0, int(min(x - r - margin for x, _, r in balls)))
-        x1 = min(BW, int(max(x + r + margin for x, _, r in balls)) + 2)
-        y0 = max(0, int(min(y - (r + margin) * float(_squash(y)) for _, y, r in balls)))
-        y1 = min(BH, int(max(y + (r + margin) * float(_squash(y)) for _, y, r in balls)) + 2)
+def _shimmer(drops: list[Ball]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The drops, lit like glowing liquid. A point's depth inside the liquid is the
+    smooth minimum of its distances to the drops' edges, so drops that touch flow into one
+    with a rounded neck. Returns colour, coverage and thickness (0-1)."""
+    total = np.zeros((BH, BW), np.float32)  # sum of exp(-distance to a drop's edge / FLOW)
+    radius = np.zeros((BH, BW), np.float32)  # the same, weighting each drop's radius
+    for x, y, r in drops:
+        q, reach = float(_squash(y)), r + 6 * FLOW
+        x0, x1 = max(0, int(x - reach)), min(BW, int(x + reach) + 2)
+        y0, y1 = max(0, int(y - reach * q)), min(BH, int(y + reach * q) + 2)
         if x0 >= x1 or y0 >= y1:
             continue
-        edge = np.full((y1 - y0, x1 - x0), np.inf, np.float32)  # distance to the edge, px
-        size = np.zeros_like(edge)
-        for x, y, r in balls:
-            dx = (np.arange(x0, x1, dtype=np.float32) - x)[None, :]
-            dy = ((np.arange(y0, y1, dtype=np.float32) - y) / float(_squash(y)))[:, None]
-            d = np.sqrt(dx * dx + dy * dy) - r
-            nearer = d < edge
-            edge = np.where(nearer, d, edge)
-            size = np.where(nearer, r, size)
-        w = np.exp(-np.minimum(edge, 60 * FLOW) / FLOW)
+        dx = (np.arange(x0, x1, dtype=np.float32) - x)[None, :]
+        dy = ((np.arange(y0, y1, dtype=np.float32) - y) / q)[:, None]
+        w = np.exp(-(np.sqrt(dx * dx + dy * dy) - r) / FLOW)
         total[y0:y1, x0:x1] += w
-        radius[y0:y1, x0:x1] += w * size
+        radius[y0:y1, x0:x1] += w * r
 
     some = total > 0
     depth = np.where(some, FLOW * np.log(np.maximum(total, 1e-30)), -1e3)  # px inside the edge
