@@ -4,7 +4,7 @@
 <div class="page-head">
   <div>
     <h1>Games</h1>
-    <div class="sub">Every game of the tracked accounts, newest first{% if vod %}, in broadcast <code>{{ vod }}</code> (<a href="{{ query(request, vod=None) }}">all</a>){% endif %}.</div>
+    <div class="sub">Every game of the tracked accounts, newest first{% if vod %}, in broadcast <code>{{ vod }}</code> (<a href="{{ query(request, vod=None) }}">all</a>){% endif %}. Tick games to make their videos, whatever their score.</div>
   </div>
 </div>
 
@@ -25,10 +25,6 @@
 
 <div class="card tight">
 {% if games %}
-<form id="make-form" method="post" action="/games/make" class="make-bar">
-  <span class="dim small">Tick games to make their videos, whatever their score: each one is downloaded, then rendered, and goes to <a href="/videos">Videos</a> for review.</span>
-  <button class="btn btn-primary btn-sm" id="make-btn" disabled>Make the videos</button>
-</form>
 <div class="table-wrap">
 <table>
   <thead><tr>
@@ -43,7 +39,7 @@
       <td class="pick">
         {% if job %}
         {% elif not (pg.vod_id and pg.vod_offset_s is not none) %}<span class="dim" title="Not in a broadcast: no video possible">·</span>
-        {% elif not (r and r.status == "done") %}<label title="{{ 'Render it' if d and d.status == 'done' else 'Download it, then render it' }}"><input type="checkbox" name="ids" value="{{ pg.id }}" form="make-form"></label>
+        {% elif not (r and r.status == "done") %}{% set downloaded = d and d.status == "done" %}<label title="{{ 'Render it' if downloaded else 'Download it, then render it' }}"><input type="checkbox" name="ids" value="{{ pg.id }}" form="make-form" {{ "" if downloaded else "data-download" }}></label>
         {% endif %}
       </td>
       <td class="nowrap">{{ m.time(pg.match.started_at) }}</td>
@@ -74,24 +70,50 @@
 <div class="empty">No games match.</div>
 {% endif %}
 </div>
+
+{# Shows up once games are ticked. #}
+<form id="make-form" method="post" action="/games/make" class="pick-bar" aria-live="polite">
+  <div>
+    <div class="pick-title" id="pick-count"></div>
+    <div class="pick-detail" id="pick-detail"></div>
+  </div>
+  <button type="button" class="btn btn-ghost btn-sm" id="pick-clear">Clear</button>
+  <button class="btn btn-primary" id="make-btn">Make the video</button>
+</form>
 <script>
 (() => {
   const form = document.getElementById("make-form");
-  if (!form) return;
-  const button = document.getElementById("make-btn");
+  const all = document.getElementById("pick-all");
   const boxes = () => [...document.querySelectorAll('input[name="ids"][form="make-form"]')];
   const update = () => {
-    const picked = boxes().filter((b) => b.checked);
-    const toDownload = picked.filter((b) => b.closest("label").title.startsWith("Download")).length;
-    button.disabled = !picked.length;
-    button.textContent = picked.length ? `Make ${picked.length} video${picked.length > 1 ? "s" : ""}` : "Make the videos";
+    const list = boxes();
+    const picked = list.filter((b) => b.checked);
+    const n = picked.length;
+    const toDownload = picked.filter((b) => b.hasAttribute("data-download")).length;
+    list.forEach((b) => b.closest("tr").classList.toggle("picked", b.checked));
+    if (all) {
+      all.checked = n > 0 && n === list.length;
+      all.indeterminate = n > 0 && n < list.length;
+    }
+    form.classList.toggle("open", n > 0);
+    document.body.classList.toggle("picking", n > 0);
+    if (!n) return;
+    document.getElementById("pick-count").textContent = `${n} game${n > 1 ? "s" : ""} picked`;
+    document.getElementById("pick-detail").textContent =
+      toDownload === 0 ? "Already downloaded: render only"
+      : toDownload === n ? "Downloaded first, then rendered"
+      : `${toDownload} to download first, then all rendered`;
+    document.getElementById("make-btn").textContent = n > 1 ? `Make ${n} videos` : "Make the video";
     form.dataset.confirm = toDownload > 1 ? `Download ${toDownload} games (1-2 GB each) and make their videos?` : "";
   };
+  const clear = () => { boxes().forEach((b) => (b.checked = false)); update(); };
   document.addEventListener("change", (e) => {
-    if (e.target.id === "pick-all") boxes().forEach((b) => (b.checked = e.target.checked));
-    if (e.target.id === "pick-all" || e.target.name === "ids") update();
+    if (e.target === all) boxes().forEach((b) => (b.checked = all.checked));
+    if (e.target === all || e.target.name === "ids") update();
   });
-  update();
+  document.getElementById("pick-clear").addEventListener("click", clear);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") clear(); });
+  update();  // the browser may keep ticks when coming back to the page
 })();
 </script>
 {% endblock %}

@@ -243,7 +243,21 @@ textarea.code { font-family: var(--mono); font-size: 13px; }
 .pager { display: flex; gap: 8px; align-items: center; justify-content: flex-end; padding: 10px 14px; color: var(--dim); }
 
 /* Games: picking games to make their videos */
-.make-bar { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.pick-bar {
+  position: fixed; z-index: 40; bottom: 24px; left: calc(216px + (100% - 216px) / 2);
+  display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 18px; min-width: 420px;
+  background: var(--panel3); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: 0 14px 44px rgba(0, 0, 0, .6);
+  transform: translate(-50%, 24px); opacity: 0; visibility: hidden;
+  transition: transform .18s ease, opacity .18s ease, visibility .18s;
+}
+.pick-bar.open { transform: translate(-50%, 0); opacity: 1; visibility: visible; }
+.pick-bar > div { margin-right: auto; padding-right: 18px; }
+.pick-bar .pick-title { font-weight: 700; }
+.pick-bar .pick-detail { color: var(--dim); font-size: 12.5px; margin-top: 1px; }
+body.picking .main { padding-bottom: 120px; }  /* the bar mustn't hide the pager */
+tr.picked > td { background: rgba(200, 170, 110, .08); }
+tr.picked > td:first-child { box-shadow: inset 3px 0 0 var(--gold); }
 th.pick, td.pick { width: 34px; padding-right: 0; text-align: center; }
 td.pick label, th.pick label { display: block; padding: 4px; margin: -4px; cursor: pointer; }
 td.pick input, th.pick input { accent-color: var(--gold); width: 15px; height: 15px; cursor: pointer; }
