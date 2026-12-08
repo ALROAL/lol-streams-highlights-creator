@@ -30,9 +30,11 @@
         </form>
       {% endif %}
       {% if r and r.status == "done" %}
-        <form method="post" action="/games/{{ pg.id }}/render" class="inline" data-confirm="Make the video again? It goes back to review.">
+        {% if d and d.status == "done" and not d.deleted_at %}
+        <form method="post" action="/games/{{ pg.id }}/render" class="inline" data-confirm="Make the video again?">
           <button class="btn">Render again</button>
         </form>
+        {% endif %}
         <a class="btn btn-primary" href="/videos/{{ r.id }}">Open the video</a>
       {% elif can_make %}
         <form method="post" action="/games/make" class="inline">
@@ -78,9 +80,16 @@
   <div class="card">
     <h2>File and video</h2>
     <dl class="kv">
+      {% if pg.picked_at %}
+      <dt>Picked</dt>
+      <dd>{{ m.time(pg.picked_at, "ago") }}{% if pg.slot_at %}, for {{ m.time(pg.slot_at) }}{% endif %}
+        <div class="{{ 'dim' if pick_state in ('waiting', 'made') else 'amber' }} small">{{ {"waiting": "on its way to YouTube", "made": "its upload is queued or done"}.get(pick_state, "given up: " ~ pick_state) }}</div>
+      </dd>
+      {% endif %}
       <dt>Download</dt>
       <dd>
         {% if d %}{{ m.badge(d.status) }} {{ d.size_bytes | size }}
+          {% if d.deleted_at %}<div class="dim small">File deleted {{ m.time(d.deleted_at, "ago") }} to save space</div>{% endif %}
           {% if d.status == "done" %}<div class="dim small">0:00 at {{ d.game_zero_s | hms }} in the file{{ " (checked)" if d.zero_checked }}{% if d.muted_s %}, {{ d.muted_s | hms }} muted by Twitch{% endif %}</div>{% endif %}
           {% if d.error %}<div class="red small">{{ d.error }}</div>{% endif %}
         {% else %}<span class="dim">no</span>{% endif %}

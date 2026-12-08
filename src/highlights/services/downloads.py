@@ -1,7 +1,8 @@
-"""Download the games worth a video: the game's part of the broadcast, saved as an MP4.
+"""Download the picked games (see services/picking.py): the game's part of the broadcast,
+saved as an MP4.
 
 Only games of confirmed accounts whose position was checked against the in-game clock are
-downloaded, so the file is known to show the right game. After the download the clock is
+picked and downloaded, so the file is known to show the right game. After the download the clock is
 read again in the file itself, which gives the exact position of in-game 0:00 for editing.
 """
 
@@ -53,8 +54,8 @@ def games_to_download(
     streamer: Streamer | None = None,
     limit: int | None = None,
 ) -> list[PlayerGame]:
-    """Games worth a video, checked on stream, not downloaded yet (or due a retry).
-    Newest first."""
+    """Picked games (see services/picking.py), checked on stream, not downloaded yet (or
+    due a retry). The soonest to be published first."""
     now = datetime.now(UTC)
     query = (
         select(PlayerGame)
@@ -65,7 +66,7 @@ def games_to_download(
             RiotAccount.status == AccountStatus.CONFIRMED,
             PlayerGame.offset_source == OffsetSource.CLOCK,
             PlayerGame.skip_reason.is_(None),
-            PlayerGame.score >= settings.min_score,
+            PlayerGame.slot_at.is_not(None),  # picked, and not given up
             or_(
                 Download.id.is_(None),
                 and_(
@@ -79,7 +80,7 @@ def games_to_download(
                 ),
             ),
         )
-        .order_by(Match.started_at.desc())
+        .order_by(PlayerGame.slot_at, Match.started_at.desc())
     )
     if streamer is not None:
         query = query.where(RiotAccount.streamer_id == streamer.id)
@@ -140,6 +141,7 @@ def download_game(
     d = pg.download or Download(player_game=pg)
     d.vod_id = vod.id
     d.path = relative.as_posix()
+    d.deleted_at = None
     d.status = DownloadStatus.RUNNING
     d.attempts = (d.attempts or 0) + 1
     d.error = None

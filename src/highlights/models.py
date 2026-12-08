@@ -218,6 +218,11 @@ class PlayerGame(Base):
     vod_checked_at: Mapped[datetime | None]
     vod_error: Mapped[str | None] = mapped_column(String(200))
 
+    # Chosen to become a video (services/picking.py), for the publish time slot_at: it
+    # keeps that time free until the video is uploaded with it.
+    picked_at: Mapped[datetime | None]
+    slot_at: Mapped[datetime | None]
+
     match: Mapped[Match] = relationship(back_populates="players")
     account: Mapped[RiotAccount] = relationship(back_populates="games")
     vod: Mapped["Vod | None"] = relationship(back_populates="games")
@@ -232,6 +237,7 @@ class PlayerGame(Base):
         UniqueConstraint("match_id", "account_id"),
         Index(None, "account_id"),
         Index(None, "vod_id"),
+        Index(None, "picked_at"),
     )
 
 
@@ -300,6 +306,8 @@ class Download(Base):
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    # The file was deleted to save space (services/cleanup.py); the row stays.
+    deleted_at: Mapped[datetime | None]
 
     player_game: Mapped[PlayerGame] = relationship(back_populates="download")
     vod: Mapped[Vod] = relationship()
@@ -346,6 +354,8 @@ class Render(Base):
     reviewed_at: Mapped[datetime | None]
     # Set when the title or description was edited by hand: rendering again keeps them.
     edited_at: Mapped[datetime | None]
+    # The video file was deleted to save space (services/cleanup.py); the thumbnail stays.
+    deleted_at: Mapped[datetime | None]
 
     player_game: Mapped[PlayerGame] = relationship(back_populates="render")
     youtube: Mapped["YouTubeVideo | None"] = relationship(back_populates="render")

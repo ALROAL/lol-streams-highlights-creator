@@ -132,7 +132,8 @@ def thumbnail_path(pg: PlayerGame) -> Path:
 def games_to_render(
     session: Session, streamer: Streamer | None = None, limit: int | None = None
 ) -> list[PlayerGame]:
-    """Downloaded games without a video yet (or due a retry), newest first."""
+    """Picked, downloaded games without a video yet (or due a retry), the soonest to be
+    published first."""
     now = datetime.now(UTC)
     query = (
         select(PlayerGame)
@@ -142,6 +143,8 @@ def games_to_render(
         .outerjoin(PlayerGame.render)
         .where(
             Download.status == DownloadStatus.DONE,
+            Download.deleted_at.is_(None),
+            PlayerGame.slot_at.is_not(None),  # picked, and not given up
             PlayerGame.moments.is_not(None),
             or_(
                 Render.id.is_(None),
@@ -156,7 +159,7 @@ def games_to_render(
                 ),
             ),
         )
-        .order_by(Match.started_at.desc())
+        .order_by(PlayerGame.slot_at, Match.started_at.desc())
     )
     if streamer is not None:
         query = query.where(RiotAccount.streamer_id == streamer.id)
@@ -582,6 +585,10 @@ def plan_video(
     d = pg.download
     if d is None or d.status != DownloadStatus.DONE or d.game_zero_s is None:
         raise RenderFailed(f"{pg.match_id} hasn't been downloaded")
+    if d.deleted_at is not None:
+        raise RenderFailed(
+            f"{pg.match_id}'s download was deleted to save space: download it again first"
+        )
     src = settings.data_dir / d.path
     if not src.exists():
         raise RenderFailed(f"{d.path} is missing")
@@ -696,6 +703,10 @@ def render_game(
     d = pg.download
     if d is None or d.status != DownloadStatus.DONE or d.game_zero_s is None:
         raise RenderFailed(f"{pg.match_id} hasn't been downloaded")
+    if d.deleted_at is not None:
+        raise RenderFailed(
+            f"{pg.match_id}'s download was deleted to save space: download it again first"
+        )
     relative = video_path(pg)
     out = settings.data_dir / relative
 
@@ -737,8 +748,13 @@ def render_game(
         r.duration_s = round(probe(out)[0], 2)
         r.size_bytes = out.stat().st_size
         r.status = RenderStatus.DONE
-        r.review_status = ReviewStatus.PENDING  # a new video: look at it again
-        r.reviewed_at = None
+        r.deleted_at = None
+        if settings.review_videos:
+            r.review_status = ReviewStatus.PENDING  # a new video: look at it again
+            r.reviewed_at = None
+        elif r.review_status != ReviewStatus.REJECTED:  # yours stays yours
+            r.review_status = ReviewStatus.APPROVED
+            r.reviewed_at = datetime.now(UTC)
     except (
         RenderFailed,
         RenderError,

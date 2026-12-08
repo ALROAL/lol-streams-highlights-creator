@@ -36,6 +36,9 @@ LABELS = {
     "min_game_duration_s": "Shortest game (s)",
     "excluded_positions": "Skip these roles",
     "min_score": "Lowest score",
+    "pick_max_age_h": "Newest games only (hours)",
+    "pick_role_mix": "Role mix",
+    "pick_variety_h": "Variety (hours)",
     "download_before_s": "Before 0:00 (s)",
     "download_after_s": "After the end (s)",
     "download_workers": "Parallel segments",
@@ -58,6 +61,8 @@ LABELS = {
     "youtube_playlists": "Streamer playlists",
     "schedule_hours": "Every (hours)",
     "schedule_steps": "Steps",
+    "review_videos": "Review before upload",
+    "delete_after_days": "Delete after (days)",
 }
 
 

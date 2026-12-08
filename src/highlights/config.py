@@ -27,11 +27,42 @@ GROUPS = [
     "Rendering",
     "YouTube",
     "Automation",
+    "Storage",
     "Panel",
 ]
 POSITIONS = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"]
 X264_PRESETS = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower"]
-PIPELINE_STEPS = ["sync", "discover", "download", "render", "youtube upload", "youtube stats"]
+PIPELINE_STEPS = [
+    "sync",
+    "discover",
+    "pick",
+    "download",
+    "render",
+    "youtube upload",
+    "youtube stats",
+    "cleanup",
+]
+# Role names as people say them -> Riot's teamPosition.
+ROLES = {
+    "TOP": "TOP",
+    "JUNGLE": "JUNGLE",
+    "JG": "JUNGLE",
+    "MID": "MIDDLE",
+    "MIDDLE": "MIDDLE",
+    "ADC": "BOTTOM",
+    "BOT": "BOTTOM",
+    "BOTTOM": "BOTTOM",
+    "SUPPORT": "UTILITY",
+    "SUP": "UTILITY",
+    "UTILITY": "UTILITY",
+}
+ROLE_NAMES = {
+    "TOP": "TOP",
+    "JUNGLE": "JUNGLE",
+    "MIDDLE": "MID",
+    "BOTTOM": "ADC",
+    "UTILITY": "SUPPORT",
+}
 PRIVACY = ["scheduled", "public", "unlisted", "private"]
 SLOT_RE = re.compile(r"(\()?([01]?\d|2[0-3]):([0-5]\d)(\))?")
 DAY_RE = re.compile(r"(?:(\d{4})-)?(\d{1,2})-(\d{1,2})")
@@ -107,6 +138,27 @@ def parse_holidays(text: str) -> Holidays:
         else:
             every_year.add((day.month, day.day))
     return Holidays(frozenset(every_year), frozenset(once), thanks)
+
+
+def parse_role_mix(text: str) -> dict[str, float]:
+    """ "MID 3, ADC 3, TOP 3, SUPPORT 1" -> {"MIDDLE": 3, ...}: the share of the videos
+    each role should get. Roles left out (or 0) aren't picked."""
+    mix: dict[str, float] = {}
+    for part in re.split(r"[,;]+", text.strip()):
+        if not part.strip():
+            continue
+        m = re.fullmatch(r"\s*([A-Za-z]+)\s*[:= ]\s*(\d+(?:\.\d+)?)\s*", part)
+        role = ROLES.get(m[1].upper()) if m else None
+        if not m or role is None:
+            raise ValueError(f"{part.strip()!r} isn't a role and a number, like MID 3")
+        mix[role] = float(m[2])
+    if not any(mix.values()):
+        raise ValueError("give at least one role a number above 0, like MID 3")
+    return {role: weight for role, weight in mix.items() if weight > 0}
+
+
+def format_role_mix(mix: dict[str, float]) -> str:
+    return ", ".join(f"{ROLE_NAMES[r]} {w:g}" for r, w in mix.items())
 
 
 INTRO_STYLES = ["moment+card", "card", "file", "none"]
@@ -194,6 +246,28 @@ class Settings(BaseSettings):
     min_score: float = _field(
         0.5, "Choosing games", "Games scoring below this (0-1) don't get a video.", ge=0, le=1
     )
+    pick_max_age_h: int = _field(
+        48,
+        "Choosing games",
+        "Only games that ended in the last this many hours are picked for a video. There are "
+        "more good games than publish times: the pick step makes only as many videos as the "
+        "free publish times of the next 12 hours need, newest games first.",
+        ge=1,
+    )
+    pick_role_mix: str = _field(
+        "MID 3, ADC 3, TOP 3, SUPPORT 1",
+        "Choosing games",
+        "The share of the videos each role should get over a week. Roles left out aren't picked.",
+    )
+    pick_variety_h: float = _field(
+        6,
+        "Choosing games",
+        "How hard the pick step keeps the mix of streamers and roles: a game counts as this "
+        "many hours older for each video its streamer, and its role, has had over their share "
+        "in the last 7 days (and as younger for each one under). 0 = newest first, whoever "
+        "it is.",
+        ge=0,
+    )
 
     download_before_s: float = _field(
         30, "Downloads", "Seconds downloaded before in-game 0:00.", ge=0
@@ -204,7 +278,7 @@ class Settings(BaseSettings):
     download_workers: int = _field(8, "Downloads", "Segments fetched at once.", ge=1, le=32)
     min_free_disk_gb: float = _field(
         20,
-        "Downloads",
+        "Storage",
         "Downloads and renders don't start if they would leave less free space (GB).",
         ge=0,
     )
@@ -310,16 +384,32 @@ class Settings(BaseSettings):
     )
 
     schedule_hours: float = _field(
-        0,
+        2,
         "Automation",
         "Run the pipeline steps below every this many hours (0 = never). Needs the worker.",
         ge=0,
     )
     schedule_steps: list[str] = _field(
-        ["sync", "download", "render", "youtube upload", "youtube stats"],
+        ["sync", "pick", "download", "render", "youtube upload", "youtube stats", "cleanup"],
         "Automation",
-        "What a scheduled run does, in this order.",
+        "What a scheduled run does, in this order. pick chooses the games for the next "
+        "publish times; download and render only make the picked ones.",
         extra={"choices": PIPELINE_STEPS},
+    )
+    review_videos: bool = _field(
+        False,
+        "Automation",
+        "Rendered videos wait for your approval on the Videos page before they're uploaded. "
+        "Off: they're approved as soon as they're made (a video you rejected stays rejected).",
+    )
+
+    delete_after_days: int = _field(
+        4,
+        "Storage",
+        "Files are deleted when they aren't needed any more: a downloaded game once its video "
+        "is uploaded, a video once it's public on YouTube (the thumbnails stay). Downloads, "
+        "videos that never made it to YouTube and previews go this many days after the game.",
+        ge=1,
     )
 
     @field_validator("*")
@@ -337,6 +427,11 @@ class Settings(BaseSettings):
     @classmethod
     def _times(cls, value: str) -> str:
         return format_slots(parse_slots(value))
+
+    @field_validator("pick_role_mix")
+    @classmethod
+    def _role_mix(cls, value: str) -> str:
+        return format_role_mix(parse_role_mix(value))
 
     @field_validator("youtube_holidays")
     @classmethod

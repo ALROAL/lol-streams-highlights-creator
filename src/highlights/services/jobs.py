@@ -89,17 +89,24 @@ COMMANDS: dict[str, Command] = {
             ),
         ),
         Command(
+            "pick",
+            "pick",
+            "Pick",
+            "Choose the games to make into videos for the free publish times of the next "
+            "12 hours: the newest, keeping the mix of streamers and roles.",
+        ),
+        Command(
             "download",
             "download",
             "Download",
-            "Download the games worth a video from the broadcasts.",
+            "Download the picked games from the broadcasts (a match id downloads any game).",
             (STREAMER, MAX, MATCH),
         ),
         Command(
             "render",
             "render",
             "Render",
-            "Make the highlight videos of downloaded games (a match id renders it again).",
+            "Make the videos of the picked, downloaded games (a match id renders it again).",
             (STREAMER, MAX, MATCH),
         ),
         Command(
@@ -142,6 +149,13 @@ COMMANDS: dict[str, Command] = {
                 ),
                 Option("unknown", "int", "Unknown game id", "Link it if it played that game"),
             ),
+        ),
+        Command(
+            "cleanup",
+            "files",
+            "Clean up",
+            "Delete what isn't needed any more: downloads of uploaded videos, videos that are "
+            "public on YouTube, and anything older than the storage setting.",
         ),
         Command(
             "seed",

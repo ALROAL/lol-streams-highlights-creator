@@ -1,5 +1,6 @@
 """Games: every tracked player's game, how far it got in the pipeline, and its details."""
 
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Form, Request
@@ -23,6 +24,7 @@ from highlights.models import (
 )
 from highlights.moments import Moment, to_groups
 from highlights.services.jobs import enqueue
+from highlights.services.picking import pick_state
 from highlights.web.deps import SessionDep, get_or_404, streamer_logins
 from highlights.web.templating import back, redirect, render
 
@@ -32,6 +34,7 @@ PAGE = 50
 STATES = {
     "all": "All",
     "worth": "Worth a video",
+    "picked": "Picked",
     "on_stream": "On stream",
     "checked": "Checked on stream",
     "off_stream": "Off stream",
@@ -45,6 +48,8 @@ def _filtered(query, state: str, min_score: float):
     match state:
         case "worth":
             return query.where(PlayerGame.skip_reason.is_(None), PlayerGame.score >= min_score)
+        case "picked":
+            return query.where(PlayerGame.picked_at.is_not(None))
         case "on_stream":
             return query.where(PlayerGame.vod_offset_s.is_not(None))
         case "checked":
@@ -163,6 +168,7 @@ def game_page(request: Request, session: SessionDep, pg_id: int):
         others=others,
         min_score=get_settings().min_score,
         job=being_made(session).get(pg.match_id),
+        pick_state=pick_state(pg, datetime.now(UTC)) if pg.picked_at else None,
     )
 
 

@@ -1,9 +1,10 @@
 """YouTube: the connected channel, uploading approved videos on a schedule, and reading
 how they do.
 
-Uploads: approving a video queues it with a publish time (by default the next free one of
-the YouTube settings, which has its own times for weekdays, weekends and holidays; the
-best videos wait for a weekend: private until then, then YouTube makes it public). The upload job
+Uploads: approving a video (by hand, or as soon as it's rendered) queues it with a publish
+time: the one its game was picked for (services/picking.py), else the next free one of the
+YouTube settings, which has its own times for weekdays, weekends and holidays; the best
+videos wait for a weekend. Private until then, then YouTube makes it public. The upload job
 sends it in resumable chunks, so a job that stops leaves the next one to carry on, then
 sets the thumbnail and adds the video to the streamer's playlist.
 
@@ -254,8 +255,8 @@ def weekend_slot(taken: set[datetime], after: datetime, schedule: Schedule) -> d
     )
 
 
-def standout(session: Session, render: Render, settings: Settings) -> bool:
-    """Whether the video's game is among the best of the last 60 days' videos, by score."""
+def is_standout(session: Session, score: float, settings: Settings) -> bool:
+    """Whether a game's score is among the best of the last 60 days' videos."""
     share = settings.youtube_weekend_best
     if share <= 0:
         return False
@@ -270,10 +271,21 @@ def standout(session: Session, render: Render, settings: Settings) -> bool:
     if len(scores) < MIN_SCORES:
         return False
     cut = scores[max(0, math.ceil(len(scores) * share / 100) - 1)]
-    return render.player_game.score >= cut
+    return score >= cut
 
 
-def taken_slots(session: Session, but: YouTubeVideo | None = None) -> set[datetime]:
+def standout(session: Session, render: Render, settings: Settings) -> bool:
+    return is_standout(session, render.player_game.score, settings)
+
+
+def taken_slots(
+    session: Session,
+    but: YouTubeVideo | None = None,
+    but_game: PlayerGame | None = None,
+    include_picks: bool = True,
+) -> set[datetime]:
+    """Publish times in use: those of scheduled uploads, and those kept by picked games
+    (see services/picking.py) unless `include_picks` is off."""
     query = select(YouTubeVideo.publish_at).where(
         YouTubeVideo.publish_at >= now(),
         YouTubeVideo.status != UploadStatus.FAILED,
@@ -281,24 +293,41 @@ def taken_slots(session: Session, but: YouTubeVideo | None = None) -> set[dateti
     )
     if but is not None and but.id is not None:
         query = query.where(YouTubeVideo.id != but.id)
-    return {t for t in session.scalars(query) if t is not None}
+    taken = {t for t in session.scalars(query) if t is not None}
+    if include_picks:
+        picks = select(PlayerGame.slot_at).where(PlayerGame.slot_at >= now())
+        if but_game is not None and but_game.id is not None:
+            picks = picks.where(PlayerGame.id != but_game.id)
+        taken |= set(session.scalars(picks))
+    return taken
 
 
 def plan_privacy(
     session: Session, settings: Settings, render: Render, video: YouTubeVideo | None = None
 ) -> tuple[str, datetime | None]:
-    """The privacy to ask for, and the publish time of a scheduled upload: the next free
-    one, or the next weekend or holiday one for the best videos."""
+    """The privacy to ask for, and the publish time of a scheduled upload: the one its
+    game was picked for, else the next free one, or the next weekend or holiday one for
+    the best videos."""
     if settings.youtube_privacy != "scheduled":
         return settings.youtube_privacy, None
     schedule = Schedule.from_settings(settings)
-    taken = taken_slots(session, video)
+    pg = render.player_game
+    taken = taken_slots(session, video, pg)
+    if pg.slot_at is not None and pg.slot_at >= now() + MIN_LEAD and pg.slot_at not in taken:
+        return "private", pg.slot_at
     after = now() + SLOT_LEAD
     if standout(session, render, settings):
         at = weekend_slot(taken, after, schedule)
         if at is not None:
             return "private", at
     return "private", next_slot(taken, after, schedule)
+
+
+def keep_slot(render: Render, v: YouTubeVideo) -> None:
+    """A picked game keeps the publish time its video got, so no other pick takes it."""
+    pg = render.player_game
+    if pg.picked_at is not None and v.publish_at is not None:
+        pg.slot_at = v.publish_at
 
 
 # -- queueing --------------------------------------------------------------------------
@@ -331,6 +360,7 @@ def queue_upload(
         attempts=0,
     )
     session.add(v)
+    keep_slot(render, v)
     session.flush()
     return v
 
@@ -511,6 +541,7 @@ def _prepare(
         v.privacy, v.publish_at = settings.youtube_privacy, None
     elif v.publish_at is None or v.publish_at < now() + MIN_LEAD:
         v.privacy, v.publish_at = plan_privacy(session, settings, r, v)
+        keep_slot(r, v)
     v.size_bytes, v.sent_bytes = size, 0
     v.session_url = None
     v.session_url = client.start_upload(upload_metadata(v, r.player_game.match.started_at), size)

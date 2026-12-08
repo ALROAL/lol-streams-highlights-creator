@@ -30,6 +30,8 @@
   <div>
     {% if r.status == "done" and exists %}
       <video class="player" src="{{ r.path | media }}" poster="{{ r.thumbnail_path | media(True) }}" controls preload="metadata"></video>
+    {% elif r.status == "done" and r.deleted_at %}
+      <div class="card">The video file was deleted {{ m.time(r.deleted_at, "ago") }} to save space{% if v and v.video_id %}: it's on <a href="{{ v.url }}" target="_blank" rel="noopener">YouTube</a>{% endif %}.</div>
     {% elif r.status == "done" %}
       <div class="card"><span class="red">The video file is missing</span> ({{ r.path }}). Render it again.</div>
     {% elif r.status == "running" %}
@@ -192,7 +194,8 @@
       </dl>
       <div class="actions" style="margin-top: 14px">
         {% if r.status == "done" and exists %}<a class="btn btn-sm" href="{{ r.path | media }}" download>Download</a>{% endif %}
-        <form method="post" action="/videos/{{ r.id }}/rerender" class="inline" data-confirm="Render this game again?{% if v and v.video_id %} The video on YouTube stays as it is.{% endif %}"><button class="btn btn-sm">Render again</button></form>
+        {% set d = r.player_game.download %}
+        {% if d and d.status == "done" and not d.deleted_at %}<form method="post" action="/videos/{{ r.id }}/rerender" class="inline" data-confirm="Render this game again?{% if v and v.video_id %} The video on YouTube stays as it is.{% endif %}"><button class="btn btn-sm">Render again</button></form>{% endif %}
         <form method="post" action="/videos/{{ r.id }}/delete" class="inline" data-confirm="Delete the video and its thumbnail?{% if v and v.video_id %} The video on YouTube stays, and stays listed on the YouTube page.{% endif %}"><button class="btn btn-sm btn-danger">Delete</button></form>
       </div>
     </div>

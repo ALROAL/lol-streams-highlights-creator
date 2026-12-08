@@ -113,7 +113,7 @@
         <p>Every {{ settings.schedule_hours | round(1) }} h: {{ settings.schedule_steps | join(" → ") }}.</p>
         <p class="dim small">Next run {{ m.time(next_run, "ago") }}.</p>
       {% else %}
-        <p class="dim">Off. Turn it on in <a href="/settings#automation">Settings</a> to sync, download and render on their own.</p>
+        <p class="dim">Off. Turn it on in <a href="/settings#automation">Settings</a> to find, pick, make and upload videos on their own.</p>
       {% endif %}
     </div>
   </div>

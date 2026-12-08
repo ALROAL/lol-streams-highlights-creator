@@ -3,6 +3,7 @@
 import contextlib
 import functools
 import logging
+import shutil
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -448,6 +449,79 @@ def game_label(pg: PlayerGame) -> str:
     )
 
 
+@app.command("pick")
+def pick(
+    dry_run: Annotated[bool, typer.Option(help="Only show what would be picked")] = False,
+) -> None:
+    """Pick the games to make into videos for the free publish times of the next hours."""
+    from highlights.services.picking import HORIZON, apply_picks, plan_picks, role_name
+
+    settings = get_settings()
+    with session_scope() as session:
+        at = yt.now()
+        report = plan_picks(session, settings, at)
+        tz = yt.Schedule.from_settings(settings).tz
+        for pg, why in report.dropped:
+            console.print(
+                f"[yellow]Given up: {pg.account.streamer.display_name} "
+                f"{role_name(pg.position)} {pg.champion} ({pg.match_id}): {why}[/yellow]"
+            )
+        for pg, t in report.replanned:
+            console.print(
+                f"Late, moved to {t.astimezone(tz):%a %b %d %H:%M}: "
+                f"{pg.account.streamer.display_name} {pg.champion} ({pg.match_id})"
+            )
+        extra = (
+            f" and {report.free_extra} extra"
+            + ("" if report.extras_used else " (left empty: not enough games)")
+            if report.free_extra
+            else ""
+        )
+        console.print(
+            f"Free publish times in the next {HORIZON.total_seconds() / 3600:.0f} hours: "
+            f"{report.free_regular}{extra}. Games to pick from: {report.candidates}."
+        )
+        if not report.picks:
+            console.print("Nothing to pick.")
+        for p in report.picks:
+            console.print(f"  {p.describe(tz)}  [dim]{p.game.match_id}[/dim]")
+        if dry_run:
+            session.rollback()
+            return
+        apply_picks(report, at)
+        session.commit()
+
+
+@app.command("cleanup")
+def cleanup(
+    dry_run: Annotated[bool, typer.Option(help="Only list what would be deleted")] = False,
+) -> None:
+    """Delete downloads and videos that aren't needed any more, to save space."""
+    from highlights.services.cleanup import delete, plan_cleanup
+
+    settings = get_settings()
+    with session_scope() as session:
+        at = yt.now()
+        found = plan_cleanup(session, settings, at)
+        if not found:
+            console.print("Nothing to delete.")
+            return
+        data = settings.data_dir
+        for n, r in enumerate(found, start=1):
+            where = r.path.relative_to(data).as_posix() if r.path.is_relative_to(data) else r.path
+            console.print(f"  {where}: {size(r.size)}, {r.reason}")
+            if not dry_run:
+                job_progress.report("Deleting", n, len(found))
+                delete(r, at)
+        total = size(sum(r.size for r in found))
+        if dry_run:
+            console.print(f"Would delete {len(found)} file(s): {total}.")
+            return
+        session.commit()
+        free = shutil.disk_usage(data).free
+        console.print(f"Deleted {len(found)} file(s): {total}. {size(free)} free.")
+
+
 @app.command("download")
 def download(
     streamer: Annotated[str | None, typer.Option(help="Only this Twitch login")] = None,
@@ -457,7 +531,7 @@ def download(
     ] = None,
     dry_run: Annotated[bool, typer.Option(help="Only list what would be downloaded")] = False,
 ) -> None:
-    """Download the games worth a video from the broadcasts (newest first)."""
+    """Download the picked games from the broadcasts (the soonest to be published first)."""
     from rich.progress import (
         BarColumn,
         MofNCompleteColumn,
@@ -552,7 +626,7 @@ def render(
         str | None, typer.Option(help=f"Outro style for this run: {', '.join(OUTRO_STYLES)}")
     ] = None,
 ) -> None:
-    """Make highlight videos of the downloaded games (newest first)."""
+    """Make highlight videos of the picked, downloaded games (soonest to publish first)."""
     from rich.progress import BarColumn, Progress, TextColumn, TimeElapsedColumn
 
     settings = get_settings()

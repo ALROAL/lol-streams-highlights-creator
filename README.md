@@ -18,10 +18,39 @@ Instead of scanning every frame for the scoreboard, v2 lines up timestamps:
 Accounts are **candidates** until their games line up with the streamer's recordings, then
 they become **confirmed** automatically (3 games that match the in-game clock).
 
-Games worth a video are then downloaded: only the game's part of the recording, fetched
-straight from Twitch's HLS playlist, several segments at a time (about 40× real time, so
-a 30-minute game takes under a minute and ~1.5-2 GB at 1080p60). Positions everywhere are
-counted along that playlist, the same way Twitch's player counts them.
+The games picked for a video (see below) are then downloaded: only the game's part of the
+recording, fetched straight from Twitch's HLS playlist, several segments at a time (about
+40× real time, so a 30-minute game takes under a minute and ~1.5-2 GB at 1080p60).
+Positions everywhere are counted along that playlist, the same way Twitch's player counts
+them.
+
+### Running on its own
+
+Nothing needs doing by hand once it's set up. Every 2 hours the worker runs **sync →
+pick → download → render → youtube upload → youtube stats → cleanup** (Settings →
+Automation):
+
+- **sync** finds the streamers' new games and where they are in the broadcasts.
+- **pick** chooses which games become videos. There are more good games than publish
+  times, so it makes only as many videos as the free publish times of the next 12 hours
+  need (from 2 hours ahead: the time a video takes to be made), and each picked game keeps
+  its publish time. It picks among the games that ended in the last 48 hours, checked on
+  stream and worth a video, newest first, but keeps a mix: a game counts as older by 6
+  hours for each video its streamer has had over their share of the last 7 days, and for
+  each one they had in the last 24 hours, and likewise for its role (mid 3, ADC 3, top 3,
+  support 1 by default; jungle isn't picked). A better game counts as newer, by up to half
+  a day. The extra publish times are only filled when there are more games than regular
+  times. A picked game that fails (its download or render fails 3 times, or it isn't made
+  within a day) is given up and another one takes its time.
+- **download** and **render** only make the picked games. Videos are approved as soon as
+  they're rendered (Settings → Automation → Review before upload brings back the review).
+- **youtube upload** sends them, scheduled for their publish time.
+- **cleanup** deletes what isn't needed: a downloaded game once its video is uploaded, a
+  video once it's public on YouTube (thumbnails stay), and downloads, videos that never
+  made it to YouTube and previews 4 days after the game (Settings → Storage). The panel
+  shows when a file was deleted.
+
+`highlights pick --dry-run` and `highlights cleanup --dry-run` show what they would do.
 
 ### Finding accounts we don't know about
 
@@ -88,9 +117,9 @@ game to `data/previews/` without touching its saved video, to try a look.
 | Page | What it's for |
 |---|---|
 | Dashboard | How many games are at each step, recent jobs, whether the worker runs and the Riot and Twitch keys work, disk space, what needs attention. Buttons for the main commands. |
-| Jobs | Run any command (sync, discover, download, render, find an account, load the streamers file) or a pipeline of several steps; follow a job's progress and output live; stop it; run it again. |
-| Videos | Review rendered videos: watch them (the chapters jump through the video), edit the title and description, make the thumbnail again, render again, approve or reject. Approving queues the upload. An uploaded video's page shows its YouTube statistics and audience retention, with the chapters marked. |
-| Games | Every game with its score, moments, clips, players and builds, where it sits in the broadcast and its download. Tick games in the list (or open one) and press **Make the video(s)** to download and render them, whatever their score. |
+| Jobs | Run any command (sync, discover, pick, download, render, clean up, find an account, load the streamers file) or a pipeline of several steps; follow a job's progress and output live; stop it; run it again. |
+| Videos | The rendered videos: watch them (the chapters jump through the video), edit the title and description, make the thumbnail again, render again, reject one before it's uploaded (or approve them, with the review turned on). An uploaded video's page shows its YouTube statistics and audience retention, with the chapters marked. |
+| Games | Every game with its score, moments, clips, players and builds, where it sits in the broadcast, whether it was picked and its download. Tick games in the list (or open one) and press **Make the video(s)** to download and render them, whatever their score. |
 | Broadcasts | The streamers' recordings, with a timeline of the games in each. |
 | Unknown games | Games seen on stream that no known account played, with screenshots: type the name seen on stream to find the account, or ignore it. |
 | Streamers | Add streamers and Riot accounts (looked up through Riot), confirm or reject accounts, keep notes. |
@@ -104,9 +133,9 @@ progress. One job per lane runs at a time (Riot: sync, discover and accounts; do
 renders; YouTube uploads; YouTube statistics), so a render and a sync can run side by side. A pipeline's steps wait for each
 other. Stopping a job sends it SIGTERM: half-written files are removed.
 
-With **Settings → Automation → Run every N hours** set, the worker queues the pipeline
-(sync, download, render, youtube upload and youtube stats by default; the YouTube steps
-once a channel is connected) on its own.
+The worker also queues the pipeline on its own every **Settings → Automation → Every
+(hours)** (see "Running on its own"; the YouTube steps once a channel is connected; 0
+turns it off).
 
 ### YouTube
 
@@ -127,8 +156,9 @@ Set up once (the panel's YouTube page lists the same steps, with the exact redir
 
 Then:
 
-- **Uploads.** Approving a video queues its upload (Settings → YouTube → Upload on
-  approval). By default it goes up private and YouTube makes it public at the next free
+- **Uploads.** The upload step sends the approved videos (and approving one by hand
+  queues it: Settings → YouTube → Upload on approval). By default a video goes up private
+  and YouTube makes it public at the time its game was picked for, or else the next free
   publish time, one video each (UTC; all of it in Settings → YouTube):
   - weekdays: 09:00, 12:00, 15:00, 18:00 and 21:00, plus 09:45 and 18:45 while videos are
     waiting (when the next free one of the five is more than a day away);
@@ -187,8 +217,9 @@ cp .env.example .env          # then put your Riot key and Twitch app credential
 docker compose up -d          # database, panel and worker; the panel sets up the database
 ```
 
-Then open http://localhost:8000: run **Load streamers file** and the pipeline from the
-Jobs page, and review the videos as they come.
+Then open http://localhost:8000 and run **Load streamers file** from the Jobs page. From
+then on the worker finds, picks, makes and uploads videos every 2 hours (once a YouTube
+channel is connected); the panel shows what it did.
 
 Everything can still be run from a terminal:
 
@@ -201,12 +232,14 @@ docker compose run --rm app highlights render
 ```
 
 Riot development keys expire every 24 hours: paste the new one into Settings → Riot API
-(or `.env`).
+(or `.env`). To run unattended, get a personal API key (developer.riotgames.com → Register
+product → Personal API key), which doesn't expire.
 
 Downloaded games go to `data/raw/<streamer>/<match id>.mp4`, videos and thumbnails to
 `data/videos/<streamer>/` and discovery screenshots to `data/discovery/<streamer>/` (the
-`data/` folder is shared with the container). Downloads and renders stop when less than
-`MIN_FREE_DISK_GB` (20 GB) would be left.
+`data/` folder is shared with the container). The cleanup step deletes them when they
+aren't needed any more (see "Running on its own"), and downloads and renders stop when
+less than `MIN_FREE_DISK_GB` (20 GB) would be left.
 
 ## Commands
 
@@ -220,13 +253,15 @@ Downloaded games go to `data/raw/<streamer>/<match id>.mp4`, videos and thumbnai
 | `highlights account list` | List streamers and their accounts |
 | `highlights seed FILE` | Add the streamers and accounts listed in a TOML file |
 | `highlights sync` | Fetch recent ranked games and their highlight moments, find them in the streamers' broadcasts and check the position with the in-game clock |
-| `highlights download` | Download the games worth a video, newest first (`--max N`, `--streamer`, `--match ID`, `--dry-run`) |
-| `highlights render` | Make highlight videos of the downloaded games (`--max N`, `--streamer`, `--match ID`, `--dry-run`) |
+| `highlights pick` | Pick the games to make into videos for the free publish times of the next 12 hours (`--dry-run`) |
+| `highlights download` | Download the picked games, newest first (`--max N`, `--streamer`, `--dry-run`; `--match ID` downloads any game) |
+| `highlights render` | Make highlight videos of the picked, downloaded games (`--max N`, `--streamer`, `--dry-run`; `--match ID` renders any downloaded game) |
 | `highlights thumbnail MATCH_ID` | Make a game's thumbnail again |
 | `highlights videos` | List the rendered videos |
 | `highlights youtube status` | The connected channel and the uploads |
 | `highlights youtube upload` | Upload the approved videos not on YouTube yet (`--match ID`, `--max N`); an interrupted upload resumes |
 | `highlights youtube stats` | Read the channel's and the videos' statistics from YouTube (`--match ID`) |
+| `highlights cleanup` | Delete the downloads and videos that aren't needed any more (`--dry-run`) |
 | `highlights discover` | Look for games on stream that no known account explains |
 | `highlights unknown` | List those games with links and screenshots (`unknown ignore ID` hides one) |
 | `highlights games` | List the stored games: score, highlights, position in the broadcast, download |
