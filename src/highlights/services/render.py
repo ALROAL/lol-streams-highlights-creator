@@ -78,7 +78,7 @@ MERGE_GAP_S = 1.0  # clips closer than this become one
 MIN_CLIP_S = 8.0
 CLOCK_WORKERS = 4
 LOGO = "shimmeraddict_profile.jpg"  # the channel's picture, on the cards and thumbnails
-END_OF_GAME = "End of the game"  # the last chapter's name: never "Victory" or "Defeat"
+END_OF_GAME = "End of the game"  # the last clip's name: never "Victory" or "Defeat"
 
 # The opening: the game's biggest play, from this long before it to this long after.
 HOOK_BEFORE_S = 6.5
@@ -341,13 +341,10 @@ def _hashtag(text: str) -> str:
     return "#" + re.sub(r"[^0-9A-Za-z]", "", text)
 
 
-def make_description(
-    facts: GameFacts,
-    pg: PlayerGame,
-    chapters: list[tuple[float, str]],
-    dd: DataDragon,
-) -> str:
-    """No result and no K/D/A: the video shouldn't be spoiled before it's watched."""
+def make_description(facts: GameFacts, pg: PlayerGame, dd: DataDragon) -> str:
+    """No result and no K/D/A: the video shouldn't be spoiled before it's watched. No
+    timestamps either: YouTube would turn them into chapters, which the channel doesn't
+    use."""
     me = facts.me
     against = f" against {facts.enemy}" if facts.enemy else ""
     lines = [
@@ -355,8 +352,6 @@ def make_description(
         f"({facts.queue}, {facts.day.day} {facts.day:%B %Y}).",
         "",
     ]
-    if chapters:
-        lines += [f"{_clock(at)} {label}" for at, label in chapters] + [""]
 
     keystone, primary, secondary = _runes(me)
     names = [dd.rune_name(r) if r else None for r in (keystone, primary, secondary)]
@@ -515,12 +510,9 @@ def _asset(settings: Settings, name: str) -> Piece | None:
 
 
 def describe(pg: PlayerGame, dd: DataDragon) -> tuple[str, str]:
-    """The generated title and description of a rendered game (its chapters come from the
-    clips saved with the render)."""
+    """The generated title and description of a rendered game."""
     facts = game_facts(pg, dd)
-    clips = pg.render.clips if pg.render else []
-    chapters = [(c["at"], c["label"]) for c in clips if "at" in c and "label" in c]
-    return make_title(facts), make_description(facts, pg, chapters, dd)
+    return make_title(facts), make_description(facts, pg, dd)
 
 
 def write_thumbnail(pg: PlayerGame, settings: Settings, dd: DataDragon) -> Path:
@@ -652,7 +644,8 @@ def plan_video(
     pieces = [*before, *(Piece(src, c.duration, c.start, has_audio) for c in clips), *after]
     starts, length = timeline(pieces, transition)
     first = len(before)
-    # YouTube chapters must start at 0:00, so the first one takes in the intro.
+    # Each clip is a chapter in the panel (the video page, the retention chart); the first
+    # takes in the intro.
     chapters = [(0.0 if i == 0 else starts[first + i], c.label()) for i, c in enumerate(clips)]
     return VideoPlan(pieces, clips, chapters, length, facts)
 
@@ -729,7 +722,7 @@ def render_game(
             ]
             if r.edited_at is None:  # edited by hand in the panel: keep them
                 r.title = make_title(plan.facts)
-                r.description = make_description(plan.facts, pg, plan.chapters, dd)
+                r.description = make_description(plan.facts, pg, dd)
             r.thumbnail_path = write_thumbnail(pg, settings, dd).as_posix()
             session.commit()
 

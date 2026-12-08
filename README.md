@@ -90,13 +90,14 @@ accounts have to come from elsewhere (e.g. lolpros.gg).
    share and the final build, with the champion on the right. The streamer's sound fades
    out over its first 3 seconds.
 5. Everything is joined with 0.5 s crossfades in a single ffmpeg run (1080p60, x264).
-6. Title, description (with YouTube chapters for every clip, runes, spells, build and a
-   link to the game in the Twitch recording) and a thumbnail are made from the match
-   data. The thumbnail is in the title card's look, over the champion's splash art in its
-   own colours: the channel, the streamer's name, the date and patch, champion, lane and
-   lane opponent, keystone and rune trees, summoner spells and the final build.
-   Nothing before the end card gives the result away: the thumbnail, title, description
-   and chapters never show the K/D/A or who won (the last chapter is "End of the game").
+6. Title, description (runes, spells, build and a link to the game in the Twitch
+   recording; no timestamps, so YouTube doesn't make chapters) and a thumbnail are made
+   from the match data. The thumbnail is in the title card's look, over the champion's
+   splash art in its own colours: the channel, the streamer's name, the date and patch,
+   champion, lane and lane opponent, keystone and rune trees, summoner spells and the
+   final build. Nothing before the end card gives the result away: the thumbnail, title
+   and description never show the K/D/A or who won. In the panel each clip is a chapter
+   (the last one is "End of the game").
 
 The cards are drawn frame by frame in the channel's look (Arcane's Shimmer with a
 cyberpunk HUD) with the fonts in `assets/fonts/` (Chakra Petch and Share Tech Mono, both
@@ -174,7 +175,12 @@ Then:
   verified channel: youtube.com/verify), tags and the Gaming category. It also goes in its
   streamer's playlist ("tyler1 Stream Highlights"), which is made when missing. After you
   edit the title or the description, or make the thumbnail again, the video's page can send
-  them to YouTube.
+  them to YouTube. When the way descriptions are written changes, `youtube text` makes
+  them all again (not those edited by hand) and updates the videos already on YouTube.
+- **No chapters.** Descriptions have no timestamps, so YouTube makes no chapters from
+  them. YouTube can also add automatic chapters on its own; the API can't turn that off,
+  so untick it once in Studio → Settings → Upload defaults → Advanced settings → "Allow
+  automatic chapters".
 - **Statistics** (`youtube stats`, also a schedule step) come from three places:
   - the Data API: live views, likes and comments;
   - YouTube Analytics, 2-3 days behind: daily watch time, average view, subscribers gained
@@ -260,6 +266,7 @@ less than `MIN_FREE_DISK_GB` (20 GB) would be left.
 | `highlights videos` | List the rendered videos |
 | `highlights youtube status` | The connected channel and the uploads |
 | `highlights youtube upload` | Upload the approved videos not on YouTube yet (`--match ID`, `--max N`); an interrupted upload resumes |
+| `highlights youtube text` | Make the titles and descriptions again (not those edited by hand) and update the videos on YouTube (`--match ID`, `--dry-run`) |
 | `highlights youtube stats` | Read the channel's and the videos' statistics from YouTube (`--match ID`) |
 | `highlights cleanup` | Delete the downloads and videos that aren't needed any more (`--dry-run`) |
 | `highlights discover` | Look for games on stream that no known account explains |

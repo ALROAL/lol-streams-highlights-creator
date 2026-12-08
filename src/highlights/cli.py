@@ -902,6 +902,72 @@ def youtube_upload(
                 raise typer.Exit(1)
 
 
+@youtube_app.command("text")
+def youtube_text(
+    match: Annotated[str | None, typer.Option(help="Only this match's video")] = None,
+    dry_run: Annotated[bool, typer.Option(help="Only list what would change")] = False,
+) -> None:
+    """Make the videos' titles and descriptions again (not those edited by hand) and send
+    the ones that changed to YouTube."""
+    from highlights.services.render import describe
+
+    settings = get_settings()
+    with session_scope() as session, DataDragon(settings.data_dir / "ddragon") as dd:
+        query = select(Render).where(Render.status == RenderStatus.DONE).order_by(Render.id)
+        if match:
+            query = query.join(Render.player_game).where(PlayerGame.match_id == match)
+        renders = list(session.scalars(query))
+        remade = 0
+        for r in renders:
+            if r.edited_at is None:
+                text = describe(r.player_game, dd)
+                if text != (r.title, r.description):
+                    r.title, r.description = text
+                    remade += 1
+        stale = [
+            r.youtube
+            for r in renders
+            if r.youtube is not None
+            and r.youtube.video_id
+            and (r.youtube.title, r.youtube.description) != (r.title, r.description)
+        ]
+        console.print(
+            f"{remade} of {len(renders)} video(s) got a new title or description; "
+            f"{len(stale)} on YouTube to update."
+        )
+        if dry_run:
+            for v in stale:
+                console.print(f"  {v.title} ({v.url})")
+            session.rollback()
+            return
+        session.commit()
+        if not stale:
+            return
+        account, client = youtube_client(session)
+        failed = 0
+        with client:
+            for n, v in enumerate(stale, start=1):
+                job_progress.report("Updating the videos on YouTube", n - 1, len(stale))
+                try:
+                    yt.update_text(client, v, dd)
+                except YouTubeAuthError as exc:
+                    session.rollback()
+                    yt.lost_access(session, account, exc)
+                    fail(str(exc))
+                except QuotaError as exc:
+                    session.rollback()
+                    fail(f"{exc} The rest can be sent tomorrow: run this again.")
+                except (YouTubeError, yt.UploadProblem) as exc:
+                    session.rollback()
+                    failed += 1
+                    console.print(f"[red]✗ {v.title}: {yt.explain(exc)}[/red]")
+                    continue
+                session.commit()
+                console.print(f"[green]✓[/green] {v.title} ({v.url})")
+        if failed:
+            raise typer.Exit(1)
+
+
 @youtube_app.command("stats")
 def youtube_stats(
     match: Annotated[str | None, typer.Option(help="Only this match's video")] = None,

@@ -118,6 +118,14 @@ COMMANDS: dict[str, Command] = {
             (MATCH, MAX),
         ),
         Command(
+            "youtube text",
+            "youtube",
+            "Update the texts on YouTube",
+            "Make the videos' titles and descriptions again (not those edited by hand) and "
+            "send the ones that changed to the videos on YouTube (50 units of quota each).",
+            (MATCH,),
+        ),
+        Command(
             "youtube stats",
             "youtube",
             "YouTube statistics",
