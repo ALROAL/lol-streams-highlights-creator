@@ -61,8 +61,9 @@ def public_on_youtube(v: YouTubeVideo | None, at: datetime) -> bool:
     )
 
 
-def _being_uploaded(v: YouTubeVideo | None) -> bool:
-    return v is not None and v.status in (UploadStatus.QUEUED, UploadStatus.UPLOADING)
+def _wanted_by_youtube(v: YouTubeVideo | None) -> bool:
+    """Queued, being sent, or sent and not public yet: the file may still be needed."""
+    return v is not None and v.status != UploadStatus.FAILED
 
 
 def plan_cleanup(session: Session, settings: Settings, at: datetime | None = None) -> list[Removal]:
@@ -108,7 +109,7 @@ def plan_cleanup(session: Session, settings: Settings, at: datetime | None = Non
         v = r.youtube
         if public_on_youtube(v, at):
             reason = "public on YouTube"
-        elif r.player_game.match.started_at < old and not _being_uploaded(v):
+        elif r.player_game.match.started_at < old and not _wanted_by_youtube(v):
             reason = f"too old and not on YouTube (game of {r.player_game.match.started_at:%b %d})"
         else:
             continue
