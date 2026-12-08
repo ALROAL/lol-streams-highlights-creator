@@ -112,5 +112,5 @@ document.addEventListener("click", (e) => {
     document.body.appendChild(box);
   }
   const row = e.target.closest("tr[data-href]");
-  if (row && !e.target.closest("a, button, input, select, form")) location.href = row.dataset.href;
+  if (row && !e.target.closest("a, button, input, select, label, form")) location.href = row.dataset.href;
 });

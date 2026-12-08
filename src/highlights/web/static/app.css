@@ -241,3 +241,9 @@ textarea.code { font-family: var(--mono); font-size: 13px; }
 .cell { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .null { color: #4f5870; font-style: italic; }
 .pager { display: flex; gap: 8px; align-items: center; justify-content: flex-end; padding: 10px 14px; color: var(--dim); }
+
+/* Games: picking games to make their videos */
+.make-bar { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+th.pick, td.pick { width: 34px; padding-right: 0; text-align: center; }
+td.pick label, th.pick label { display: block; padding: 4px; margin: -4px; cursor: pointer; }
+td.pick input, th.pick input { accent-color: var(--gold); width: 15px; height: 15px; cursor: pointer; }

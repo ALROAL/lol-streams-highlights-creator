@@ -25,16 +25,27 @@
 
 <div class="card tight">
 {% if games %}
+<form id="make-form" method="post" action="/games/make" class="make-bar">
+  <span class="dim small">Tick games to make their videos, whatever their score: each one is downloaded, then rendered, and goes to <a href="/videos">Videos</a> for review.</span>
+  <button class="btn btn-primary btn-sm" id="make-btn" disabled>Make the videos</button>
+</form>
 <div class="table-wrap">
 <table>
   <thead><tr>
+    <th class="pick"><label title="All the games on this page that can be made"><input type="checkbox" id="pick-all"></label></th>
     <th>Started</th><th>Streamer</th><th>Champion</th><th>Pos</th><th>Result</th><th>KDA</th>
     <th class="num">Score</th><th>Highlights</th><th>Broadcast</th><th>File</th><th>Video</th><th>Note</th>
   </tr></thead>
   <tbody>
   {% for pg, n_clips, clip_s in games %}
-    {% set d = pg.download %}{% set r = pg.render %}
+    {% set d = pg.download %}{% set r = pg.render %}{% set job = busy.get(pg.match_id) %}
     <tr class="row-link" data-href="/games/{{ pg.id }}">
+      <td class="pick">
+        {% if job %}
+        {% elif not (pg.vod_id and pg.vod_offset_s is not none) %}<span class="dim" title="Not in a broadcast: no video possible">·</span>
+        {% elif not (r and r.status == "done") %}<label title="{{ 'Render it' if d and d.status == 'done' else 'Download it, then render it' }}"><input type="checkbox" name="ids" value="{{ pg.id }}" form="make-form"></label>
+        {% endif %}
+      </td>
       <td class="nowrap">{{ m.time(pg.match.started_at) }}</td>
       <td>{{ pg.account.streamer.twitch_login }}<div class="dim small">{{ pg.account.riot_id }}</div></td>
       <td class="nowrap"><a href="/games/{{ pg.id }}">{{ m.champ(pg.champion) }}</a></td>
@@ -51,7 +62,7 @@
         {% else %}<span class="dim">—</span>{% endif %}
       </td>
       <td class="nowrap">{% if d %}{% if d.status == "done" %}<span class="green">✓</span> {{ d.size_bytes | size }}{% else %}{{ m.badge(d.status) }}{% endif %}{% endif %}</td>
-      <td class="nowrap">{% if r %}<a href="/videos/{{ r.id }}">{{ m.badge(r.review_status if r.status == "done" else r.status) }}</a>{% endif %}</td>
+      <td class="nowrap">{% if job %}<a href="/jobs/{{ job.id }}" title="Job {{ job.id }}">{{ m.badge(job.status) }} {{ job.command }}</a>{% elif r %}<a href="/videos/{{ r.id }}">{{ m.badge(r.review_status if r.status == "done" else r.status) }}</a>{% endif %}</td>
       <td class="dim small" style="max-width: 260px">{{ [pg.skip_reason, pg.vod_error, d.error if d else None, r.error if r else None] | select | join("; ") }}</td>
     </tr>
   {% endfor %}
@@ -63,4 +74,24 @@
 <div class="empty">No games match.</div>
 {% endif %}
 </div>
+<script>
+(() => {
+  const form = document.getElementById("make-form");
+  if (!form) return;
+  const button = document.getElementById("make-btn");
+  const boxes = () => [...document.querySelectorAll('input[name="ids"][form="make-form"]')];
+  const update = () => {
+    const picked = boxes().filter((b) => b.checked);
+    const toDownload = picked.filter((b) => b.closest("label").title.startsWith("Download")).length;
+    button.disabled = !picked.length;
+    button.textContent = picked.length ? `Make ${picked.length} video${picked.length > 1 ? "s" : ""}` : "Make the videos";
+    form.dataset.confirm = toDownload > 1 ? `Download ${toDownload} games (1-2 GB each) and make their videos?` : "";
+  };
+  document.addEventListener("change", (e) => {
+    if (e.target.id === "pick-all") boxes().forEach((b) => (b.checked = e.target.checked));
+    if (e.target.id === "pick-all" || e.target.name === "ids") update();
+  });
+  update();
+})();
+</script>
 {% endblock %}

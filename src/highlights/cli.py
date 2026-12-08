@@ -34,7 +34,7 @@ from highlights.models import (
     Vod,
 )
 from highlights.moments import Moment, to_intervals, total_duration
-from highlights.riot import AuthError, NotFoundError, RiotClient, split_riot_id
+from highlights.riot import AuthError, NotFoundError, RiotAPIError, RiotClient, split_riot_id
 from highlights.services.accounts import (
     AccountConflictError,
     add_account,
@@ -61,7 +61,7 @@ from highlights.services.render import (
     write_thumbnail,
 )
 from highlights.services.seed import seed_from_file
-from highlights.services.sync import sync_account
+from highlights.services.sync import fetch_moments, sync_account
 from highlights.services.vods import VodReport, check_games, place_games, sync_vods
 from highlights.twitch import TwitchAuthError, TwitchClient, TwitchError
 from highlights.video.frames import BroadcastReader
@@ -528,7 +528,16 @@ def render(
     settings = get_settings()
     with session_scope() as session, DataDragon(settings.data_dir / "ddragon") as dd:
         if match:
-            pgs = [downloaded_game(session, match)]
+            pg = downloaded_game(session, match)
+            if pg.moments is None:  # picked by hand: sync only gets these for good games
+                console.print(f"{match}: getting the game's timeline from Riot for its moments.")
+                with riot_client() as client:
+                    try:
+                        fetch_moments(client, pg)
+                    except (KeyError, LookupError, RiotAPIError) as exc:
+                        fail(f"{match}: couldn't get its moments: {exc}")
+                session.commit()
+            pgs = [pg]
         else:
             s = require_streamer(session, streamer) if streamer else None
             pgs = games_to_render(session, s, limit)

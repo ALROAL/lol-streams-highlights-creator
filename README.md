@@ -70,7 +70,7 @@ Icons and splash art come from Riot's Data Dragon and are cached in `data/ddrago
 | Dashboard | How many games are at each step, recent jobs, whether the worker runs and the Riot and Twitch keys work, disk space, what needs attention. Buttons for the main commands. |
 | Jobs | Run any command (sync, discover, download, render, find an account, load the streamers file) or a pipeline of several steps; follow a job's progress and output live; stop it; run it again. |
 | Videos | Review rendered videos: watch them (the chapters jump through the video), edit the title and description, make the thumbnail again, render again, approve or reject. Approved videos are the ones phase 5 will upload. |
-| Games | Every game with its score, moments, clips, players and builds, where it sits in the broadcast and its download. Download or render one game. |
+| Games | Every game with its score, moments, clips, players and builds, where it sits in the broadcast and its download. Tick games in the list (or open one) and press **Make the video(s)** to download and render them, whatever their score. |
 | Broadcasts | The streamers' recordings, with a timeline of the games in each. |
 | Unknown games | Games seen on stream that no known account played, with screenshots: type the name seen on stream to find the account, or ignore it. |
 | Streamers | Add streamers and Riot accounts (looked up through Riot), confirm or reject accounts, keep notes. |

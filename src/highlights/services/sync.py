@@ -109,6 +109,17 @@ def wants_moments(pg: PlayerGame, settings: Settings) -> bool:
     return pg.moments is None and worth_a_video(pg, settings)
 
 
+def fetch_moments(client: RiotClient, pg: PlayerGame) -> None:
+    """The player's highlight moments, from the match timeline (fetched once per match).
+    Sync only does this for games worth a video; a game picked by hand gets it here.
+    Raises KeyError/LookupError if the player can't be found in the timeline."""
+    match = pg.match
+    if match.timeline is None:
+        match.timeline = client.timeline(match.match_id)
+    pid = participant_id(match.timeline, pg.account.puuid)
+    pg.moments = [m.to_dict() for m in extract_moments(match.timeline, pid)]
+
+
 def sync_account(
     session: Session,
     client: RiotClient,
@@ -149,15 +160,12 @@ def sync_account(
     for pg in pending:
         if not wants_moments(pg, settings):
             continue
-        match = pg.match
-        if match.timeline is None:
-            match.timeline = client.timeline(match.match_id)
+        if pg.match.timeline is None:
             report.timelines += 1
         try:
-            pid = participant_id(match.timeline, account.puuid)
-            pg.moments = [m.to_dict() for m in extract_moments(match.timeline, pid)]
+            fetch_moments(client, pg)
         except (KeyError, LookupError) as exc:
-            report.errors.append(f"{match.match_id}: {exc}")
+            report.errors.append(f"{pg.match_id}: {exc}")
         session.commit()
 
     account.last_synced_at = datetime.now(UTC)

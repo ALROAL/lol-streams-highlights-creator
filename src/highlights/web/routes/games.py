@@ -1,6 +1,8 @@
 """Games: every tracked player's game, how far it got in the pipeline, and its details."""
 
-from fastapi import APIRouter, Request
+from typing import Annotated
+
+from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import selectinload
@@ -9,6 +11,8 @@ from highlights.config import get_settings
 from highlights.models import (
     Download,
     DownloadStatus,
+    Job,
+    JobStatus,
     Match,
     OffsetSource,
     PlayerGame,
@@ -20,7 +24,7 @@ from highlights.models import (
 from highlights.moments import Moment, to_groups
 from highlights.services.jobs import enqueue
 from highlights.web.deps import SessionDep, get_or_404, streamer_logins
-from highlights.web.templating import redirect, render
+from highlights.web.templating import back, redirect, render
 
 router = APIRouter(prefix="/games")
 
@@ -124,6 +128,7 @@ def games_page(
         q=q,
         logins=streamer_logins(session),
         min_score=settings.min_score,
+        busy=being_made(session),
         page=page,
         pages=max(1, -(-total // PAGE)),
         total=total,
@@ -157,7 +162,75 @@ def game_page(request: Request, session: SessionDep, pg_id: int):
         clip_s=sum(g.end - g.start for g in groups),
         others=others,
         min_score=get_settings().min_score,
+        job=being_made(session).get(pg.match_id),
     )
+
+
+def in_broadcast(pg: PlayerGame) -> bool:
+    return bool(pg.vod_id) and pg.vod_offset_s is not None
+
+
+def being_made(session) -> dict[str, Job]:
+    """Match ids with a download or render job waiting or running, and that job."""
+    jobs = session.scalars(
+        select(Job)
+        .where(
+            Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING]),
+            Job.command.in_(["download", "render"]),
+        )
+        .order_by(Job.id)
+    )
+    found: dict[str, Job] = {}
+    for job in jobs:
+        args = list(job.args)
+        if "--match" in args[:-1]:
+            found.setdefault(args[args.index("--match") + 1], job)
+    return found
+
+
+@router.post("/make")
+def make_videos(
+    request: Request, session: SessionDep, ids: Annotated[list[int] | None, Form()] = None
+):
+    """Make the videos of the games picked by hand, whatever their score: download each one
+    (unless it is already) and render it once the download is over."""
+    pgs = list(
+        session.scalars(
+            select(PlayerGame)
+            .join(PlayerGame.match)
+            .where(PlayerGame.id.in_(ids or []))
+            .order_by(Match.started_at.desc())
+        )
+    )
+    if not pgs:
+        return redirect(request, back(request, "/games"), err="No games were picked")
+    busy = being_made(session)
+    queued: list[PlayerGame] = []
+    skipped: list[str] = []
+    for pg in pgs:
+        if not in_broadcast(pg):
+            skipped.append(f"{pg.match_id} isn't in a broadcast")
+        elif pg.match_id in busy:
+            skipped.append(f"{pg.match_id} is already being made (job {busy[pg.match_id].id})")
+        else:
+            d = pg.download
+            after = None
+            if d is None or d.status != DownloadStatus.DONE:
+                after = enqueue(session, "download", {"match": pg.match_id})
+            enqueue(session, "render", {"match": pg.match_id}, after=after)
+            queued.append(pg)
+    session.commit()
+    ok = None
+    if queued:
+        n = len(queued)
+        ok = (
+            f"Making {n} video{'s' if n > 1 else ''}: download (if needed), then render. "
+            f"Finished videos wait in Videos for review."
+        )
+    err = "; ".join(skipped) or None
+    if len(pgs) == 1:
+        return redirect(request, f"/games/{pgs[0].id}", ok=ok, err=err)
+    return redirect(request, "/jobs?show=active", ok=ok, err=err)
 
 
 @router.post("/{pg_id}/download")

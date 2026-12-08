@@ -2,6 +2,7 @@
 {% import "macros.html" as m %}
 {% block content %}
 {% set d = pg.download %}{% set r = pg.render %}
+{% set can_make = pg.vod_id and pg.vod_offset_s is not none %}
 <div class="page-head">
   <div style="display: flex; gap: 14px; align-items: center">
     {% set icon = champion_icon(pg.champion) %}
@@ -17,16 +18,28 @@
     </div>
   </div>
   <div class="actions">
-    {% if pg.vod_id and pg.vod_offset_s is not none %}
+    {% if can_make %}
       <a class="btn" href="{{ twitch_link(pg.vod_id, pg.vod_offset_s - 30) }}" target="_blank" rel="noopener">Watch on Twitch</a>
-      <form method="post" action="/games/{{ pg.id }}/download" class="inline" {% if d and d.status == "done" %}data-confirm="Download this game again?"{% endif %}>
-        <button class="btn">{{ "Download again" if d and d.status == "done" else "Download" }}</button>
-      </form>
     {% endif %}
-    {% if d and d.status == "done" %}
-      <form method="post" action="/games/{{ pg.id }}/render" class="inline">
-        <button class="btn btn-primary">{{ "Render again" if r else "Render" }}</button>
-      </form>
+    {% if job %}
+      <a class="btn" href="/jobs/{{ job.id }}">{{ m.badge(job.status) }} Being made: {{ job.command }} (job {{ job.id }})</a>
+    {% else %}
+      {% if d and d.status == "done" %}
+        <form method="post" action="/games/{{ pg.id }}/download" class="inline" data-confirm="Download this game again?">
+          <button class="btn">Download again</button>
+        </form>
+      {% endif %}
+      {% if r and r.status == "done" %}
+        <form method="post" action="/games/{{ pg.id }}/render" class="inline" data-confirm="Make the video again? It goes back to review.">
+          <button class="btn">Render again</button>
+        </form>
+        <a class="btn btn-primary" href="/videos/{{ r.id }}">Open the video</a>
+      {% elif can_make %}
+        <form method="post" action="/games/make" class="inline">
+          <input type="hidden" name="ids" value="{{ pg.id }}">
+          <button class="btn btn-primary" title="{{ 'Render it' if d and d.status == 'done' else 'Download it, then render it' }}">Make the video</button>
+        </form>
+      {% endif %}
     {% endif %}
     <a class="btn btn-ghost" href="/db/player_games/row?id={{ pg.id }}">Raw data</a>
   </div>
@@ -38,8 +51,13 @@
     <dl class="kv">
       <dt>Score</dt><dd class="{{ 'green' if pg.score >= min_score else 'amber' }}">{{ "%.2f" | format(pg.score) }} <span class="dim small">(needs {{ min_score }})</span></dd>
       <dt>Skipped</dt><dd>{{ pg.skip_reason or "no" }}</dd>
-      <dt>Moments</dt><dd>{{ moments | length }} → {{ groups | length }} clips, {{ clip_s | hms }}</dd>
+      <dt>Moments</dt><dd>{% if pg.moments is not none %}{{ moments | length }} → {{ groups | length }} clips, {{ clip_s | hms }}{% else %}<span class="dim">not fetched yet</span>{% endif %}</dd>
     </dl>
+    {% if (pg.skip_reason or pg.score < min_score) and can_make and not r %}
+      <p class="dim small" style="margin-top: 10px">Not made on its own: {{ pg.skip_reason or "the score is too low" }}. <b>Make the video</b> makes it anyway{% if pg.moments is none %} (its moments are fetched from Riot first){% endif %}.</p>
+    {% elif not can_make %}
+      <p class="dim small" style="margin-top: 10px">No video possible: the game isn't in a broadcast.</p>
+    {% endif %}
     {% if others %}<p class="dim small" style="margin-top: 10px">Also tracked in this game: {% for o in others %}<a href="/games/{{ o.id }}">{{ o.account.streamer.twitch_login }}</a>{{ ", " if not loop.last }}{% endfor %}</p>{% endif %}
   </div>
 
