@@ -162,9 +162,9 @@ class Settings(BaseSettings):
     outro_style: str = _field(
         "card",
         "Rendering",
-        "How videos end. card: a 9-second end card with the final numbers and build, and room "
-        "for YouTube's end screen; the game's sound fades out over its first 3 seconds. file: "
-        "assets/outro.mp4. none: they end with the last clip.",
+        "How videos end. card: a 9-second end card with the result, final numbers and build; "
+        "the game's sound fades out over its first 3 seconds. file: assets/outro.mp4. none: "
+        "they end with the last clip.",
         extra={"choices": OUTRO_STYLES},
     )
     render_transition_s: float = _field(

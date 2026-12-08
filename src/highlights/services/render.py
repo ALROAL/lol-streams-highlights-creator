@@ -89,8 +89,8 @@ MIN_HOOK_WORTH = 8  # e.g. a double kill, an ace, two kills in a fight; less: no
 HOOK_FROM_S = 16 * 60  # earlier plays are too early to open with...
 HOOK_ANYTIME_KILLS = 3  # ...unless they're a triple kill or more
 TITLE_CARD_S = 4.0
-# YouTube's end screen can use the last 5-20 seconds. The card hides the streamer talking
-# after the game, so it's short and their sound fades out over its first seconds.
+# The end card hides the streamer talking after the game: their sound fades out over its
+# first seconds.
 END_CARD_S = 9.0
 END_CARD_SOUND_S = 3.0
 

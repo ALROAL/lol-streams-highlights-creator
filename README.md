@@ -58,10 +58,8 @@ accounts have to come from elsewhere (e.g. lolpros.gg).
    and rune trees, summoner spells, date and patch, with the game's sound going on
    underneath.
 4. After the last clip comes a 9-second end card: result, K/D/A, CS, damage, gold, kill
-   share and the final build, with room on the right for YouTube's end screen (a video
-   and the subscribe button; YouTube's API can't add those, so they're set in YouTube
-   Studio, where "Import from video" copies them from an earlier video). The streamer's
-   sound fades out over its first 3 seconds.
+   share and the final build, with the champion on the right. The streamer's sound fades
+   out over its first 3 seconds.
 5. Everything is joined with 0.5 s crossfades in a single ffmpeg run (1080p60, x264).
 6. Title, description (with YouTube chapters for every clip, runes, spells, build and a
    link to the game in the Twitch recording) and a thumbnail are made from the match
@@ -148,8 +146,9 @@ Then:
 - **Quota.** Uploads have their own quota, 100 a day. Everything else shares 10,000 units a
   day: a thumbnail or a playlist item costs 50, and reading the statistics a few units.
   Both reset at midnight Pacific time.
-- **End screens** can't be set through the API: add them in YouTube Studio. The end card
-  leaves room for them.
+- **No end screens or cards.** YouTube's API can't set them, so they would need YouTube
+  Studio for every video; the videos don't use them. For a subscribe button on every video,
+  set a watermark once: Studio → Customization → Branding → Video watermark.
 
 The refresh token is kept in the database (`youtube_accounts`) and hidden on the panel's
 Database pages. **Disconnect** withdraws it at Google too.

@@ -2,8 +2,8 @@
 in a dark haze) with a cyberpunk HUD (neon lines, glitches, scanlines, film grain).
 
 - The title card comes after the opening moment: streamer, champion, matchup, date.
-- The end card shows the game's final numbers and build, and leaves room on the right
-  for YouTube's end screen elements (a video and the subscribe button).
+- The end card shows the result, the game's final numbers and build, with the champion
+  on the right.
 
 Frames are drawn with Pillow and NumPy and piped to ffmpeg. The cards have no sound of
 their own: the render lays the game's sound under them.
@@ -721,7 +721,8 @@ def _thousands(n: float) -> str:
 class EndCard(Card):
     def __init__(self, info: EndCardInfo, fonts: Fonts, seconds: float = 9.0, seed: int = 11):
         self.info, self.fonts, self.seconds = info, fonts, seconds
-        self.back = Backdrop(info.splash, centering=(0.35, 0.35), darkness=0.62, zoom=1.08)
+        # The champion on the right, as on the title card; the numbers over the shade.
+        self.back = Backdrop(info.splash, centering=(0.7, 0.38), darkness=0.8, zoom=1.08)
         self.air = Atmosphere(seed, motes=150)
         self.shade = _shade_left(strength=200, reach=0.7, bottom=120)
         self.brackets = _brackets(HEX)
@@ -765,32 +766,11 @@ class EndCard(Card):
         )
         self.spells = [_slot(p, 56, HEX, pad=8) for p in info.spells[:2]]
 
+        self.logo = _round_icon(info.logo, 76, SHIMMER, ring_width=3) if info.logo else None
         self.thanks = _text("THANKS FOR WATCHING", _font(str(f.bold), 40), WHITE, spacing=4)
         self.thanks_sub = _text(
             "LIKE  //  SUBSCRIBE  //  SHIMMER ADDICT", self.small_font, MUTED, spacing=3
         )
-
-        # Room for YouTube's end screen: a video (16:9) and the subscribe button.
-        self.watch_label = _text("WATCH NEXT", self.label_font, HEX, spacing=4)
-        self.video_box = self._video_box(info.logo)
-        self.sub_circle = _round_icon(info.logo, 176, HOT, ring_width=4) if info.logo else None
-        self.subscribe = _text(
-            "SUBSCRIBE", _font(str(f.bold), 44), WHITE, glow=HOT, radius=12, strength=1.2, spacing=3
-        )
-        self.subscribe_sub = _text("MORE SHIMMER, EVERY GAME", self.small_font, MUTED, spacing=3)
-
-    def _video_box(self, logo: Path | None) -> Image.Image:
-        """Behind YouTube's video element: if none is placed, it still looks intended."""
-        w, h, pad = 640, 360, 16
-        box = _panel(w, h, border=HEX, accent=SHIMMER)
-        if logo:
-            mark = _round_icon(logo, 120, SHIMMER, ring_width=3)
-            box.alpha_composite(mark, (pad + (w - mark.width) // 2, pad + 70))
-        layer, lpad = _text(
-            "MORE STREAM HIGHLIGHTS", _font(str(self.fonts.semi), 30), WHITE, spacing=3
-        )
-        box.alpha_composite(layer, (pad + (w - layer.width) // 2, pad + 236 - lpad))
-        return box
 
     def _stat(
         self, img, label: str, value: str, x: float, y: float, alpha: float, sub: str = ""
@@ -872,25 +852,16 @@ class EndCard(Card):
             _put(img, slot, (x - 8, by + 34 - 8 + i * 0), a)
             x += 56 + 12
 
+        # The channel, signing off.
         k = _ease(_ramp(t, 1.8, 0.5))
+        x = M
+        if self.logo:
+            _put(img, self.logo, (x - 12, H - 152 - 12), k)
+            x += 76 + 26
         layer, pad = self.thanks
-        _put(img, layer, (M - pad, H - 150 - pad), k)
+        _put(img, layer, (x - pad, H - 150 - pad), k)
         layer, pad = self.thanks_sub
-        _put(img, layer, (M - pad, H - 98 - pad), k)
-
-        # End screen zone, right.
-        rx = 1196
-        k = _ease(_ramp(t, 1.2, 0.6))
-        layer, pad = self.watch_label
-        _put(img, layer, (rx - pad, 226 - pad), k)
-        _put(img, self.video_box, (rx - 16 + 60 * (1 - k), 262 - 16), k)
-        k = _ease(_ramp(t, 1.5, 0.6))
-        if self.sub_circle:
-            _put(img, self.sub_circle, (rx - 12, 690 - 12), k)
-        layer, pad = self.subscribe
-        _put(img, layer, (rx + 214 - pad, 736 - pad), k)
-        layer, pad = self.subscribe_sub
-        _put(img, layer, (rx + 218 - pad, 800 - pad), k)
+        _put(img, layer, (x - pad, H - 98 - pad), k)
 
         frame = np.asarray(img.convert("RGB"))
         frame = self.air.glitch(frame, _glitch_amount(t, T + 10, spikes=(3.4, 6.3)))
