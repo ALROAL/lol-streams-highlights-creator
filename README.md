@@ -160,7 +160,7 @@ game to `data/previews/` without touching its saved video, to try a look.
 | Broadcasts | The streamers' recordings, with a timeline of the games in each. |
 | Unknown games | Games seen on stream that no known account played, with screenshots: type the name seen on stream to find the account, or ignore it. |
 | Streamers | Add streamers and Riot accounts (looked up through Riot), confirm or reject accounts, keep notes. |
-| Settings | Every setting, grouped, with help. Values saved here override `.env` (and are checked before they're saved); secrets are never shown. Includes the schedule. |
+| Settings | Every setting, grouped, with help. Values saved here override `.env` (and are checked before they're saved); secrets are never shown. Includes the schedule and the game score's points (win, kill, assist, death, double to penta kill; saving them rescores every stored game). |
 | Database | Browse and filter every table, open a row in full, and run read-only SQL. |
 | YouTube | Connect the channel, follow the upload queue and the scheduled videos, and see how the videos and Shorts do: views per day, a table of every video (views, first 7 days, watch time, average view, thumbnail click rate, likes, subscribers) and comparisons by kind (video or Short), streamer, champion, role and length. |
 

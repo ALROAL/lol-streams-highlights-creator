@@ -23,6 +23,7 @@ GROUPS = [
     "Riot API",
     "Twitch",
     "Choosing games",
+    "Game score",
     "Downloads",
     "Rendering",
     "YouTube",
@@ -249,6 +250,20 @@ class Settings(BaseSettings):
     min_score: float = _field(
         0.5, "Choosing games", "Games scoring below this (0-1) don't get a video.", ge=0, le=1
     )
+    score_win: float = _field(
+        0.20,
+        "Game score",
+        "Points for a win. A game's score decides whether it gets a video "
+        "(Lowest score) and how early it's picked. Changing these rescores every game.",
+        ge=0,
+    )
+    score_kill: float = _field(0.025, "Game score", "Points for each kill.", ge=0)
+    score_assist: float = _field(0.01, "Game score", "Points for each assist.", ge=0)
+    score_death: float = _field(0.0, "Game score", "Points taken off for each death.", ge=0)
+    score_double: float = _field(0.01, "Game score", "Points for each double kill.", ge=0)
+    score_triple: float = _field(0.0625, "Game score", "Points for each triple kill.", ge=0)
+    score_quadra: float = _field(0.125, "Game score", "Points for each quadra kill.", ge=0)
+    score_penta: float = _field(0.25, "Game score", "Points for each penta kill.", ge=0)
     pick_max_age_h: int = _field(
         48,
         "Choosing games",

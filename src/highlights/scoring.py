@@ -1,7 +1,31 @@
-"""How good a game is for a highlights video, from match-v5 details.
-
-The formula is the one from the 2022 version.
+"""How good a game is for a highlights video, from match-v5 details: points for the
+win, kills, assists and multi-kills (minus some for deaths), set in the panel (Settings ->
+Game score). The defaults are the 2022 version's formula.
 """
+
+from typing import Protocol
+
+SCORE_FIELDS = [
+    "score_win",
+    "score_kill",
+    "score_assist",
+    "score_death",
+    "score_double",
+    "score_triple",
+    "score_quadra",
+    "score_penta",
+]
+
+
+class Weights(Protocol):
+    score_win: float
+    score_kill: float
+    score_assist: float
+    score_death: float
+    score_double: float
+    score_triple: float
+    score_quadra: float
+    score_penta: float
 
 
 def find_participant(match: dict, puuid: str) -> dict | None:
@@ -11,15 +35,16 @@ def find_participant(match: dict, puuid: str) -> dict | None:
     return None
 
 
-def game_score(p: dict) -> float:
-    score = 0.20 if p["win"] else 0.0
+def game_score(p: dict, w: Weights) -> float:
+    score = w.score_win if p["win"] else 0.0
     score += (
-        p["kills"] * 0.025
-        + p["assists"] * 0.01
-        + p.get("doubleKills", 0) * 0.01
-        + p.get("tripleKills", 0) * 0.0625
-        + p.get("quadraKills", 0) * 0.125
-        + p.get("pentaKills", 0) * 0.25
+        p["kills"] * w.score_kill
+        + p["assists"] * w.score_assist
+        - p["deaths"] * w.score_death
+        + p.get("doubleKills", 0) * w.score_double
+        + p.get("tripleKills", 0) * w.score_triple
+        + p.get("quadraKills", 0) * w.score_quadra
+        + p.get("pentaKills", 0) * w.score_penta
     )
     return round(score, 4)
 

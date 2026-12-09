@@ -14,6 +14,8 @@ from sqlalchemy.engine import make_url
 
 from highlights.config import ENV_ONLY, GROUPS, Settings, field_info, get_settings
 from highlights.models import AppSetting
+from highlights.scoring import SCORE_FIELDS
+from highlights.services.sync import rescore
 from highlights.web.deps import SessionDep
 from highlights.web.templating import redirect, render
 
@@ -36,6 +38,14 @@ LABELS = {
     "min_game_duration_s": "Shortest game (s)",
     "excluded_positions": "Skip these roles",
     "min_score": "Lowest score",
+    "score_win": "Win",
+    "score_kill": "Per kill",
+    "score_assist": "Per assist",
+    "score_death": "Per death (taken off)",
+    "score_double": "Per double kill",
+    "score_triple": "Per triple kill",
+    "score_quadra": "Per quadra kill",
+    "score_penta": "Per penta kill",
     "pick_max_age_h": "Newest games only (hours)",
     "pick_role_mix": "Role mix",
     "pick_variety_h": "Variety (hours)",
@@ -211,6 +221,8 @@ async def save(request: Request, session: SessionDep, group_slug: str):
     session.commit()
     get_settings.cache_clear()
     msg = f"Saved {changed} setting{'s' if changed != 1 else ''}" if changed else "No changes"
+    if changed and any(n in SCORE_FIELDS for n in names):
+        msg += f"; {rescore(session, get_settings())} games rescored"
     return redirect(request, f"/settings#{group_slug}", ok=msg)
 
 
@@ -222,5 +234,7 @@ def reset(request: Request, session: SessionDep, name: str):
         session.delete(row)
         session.commit()
         get_settings.cache_clear()
+        if name in SCORE_FIELDS:
+            rescore(session, get_settings())
     label = LABELS.get(name, name)
     return redirect(request, f"/settings#{group}", ok=f"{label}: back to the .env value")

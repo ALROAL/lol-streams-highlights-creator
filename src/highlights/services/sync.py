@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from highlights.config import Settings
 from highlights.models import AccountStatus, Match, PlayerGame, RiotAccount
@@ -64,7 +64,7 @@ def player_game_from_details(
         kills=p["kills"],
         deaths=p["deaths"],
         assists=p["assists"],
-        score=game_score(p),
+        score=game_score(p, settings),
         largest_multi_kill=p.get("largestMultiKill"),
         skip_reason=skip_reason(
             match.details,
@@ -100,6 +100,27 @@ def _follow_rename(account: RiotAccount, match: Match, p: dict) -> None:
         log.info("%s is now %s#%s", account.riot_id, name, tag)
         account.game_name, account.tag_line = name, tag
     account.name_seen_at = match.started_at
+
+
+def rescore(session: Session, settings: Settings) -> int:
+    """Score every game again with the current weights. Returns how many changed."""
+    changed = 0
+    for pg in session.scalars(select(PlayerGame).options(selectinload(PlayerGame.match))):
+        p = next(
+            (
+                x
+                for x in pg.match.details["info"]["participants"]
+                if x["participantId"] == pg.participant_id
+            ),
+            None,
+        )
+        if p is None:
+            continue
+        score = game_score(p, settings)
+        if score != pg.score:
+            pg.score, changed = score, changed + 1
+    session.commit()
+    return changed
 
 
 def worth_a_video(pg: PlayerGame, settings: Settings) -> bool:
