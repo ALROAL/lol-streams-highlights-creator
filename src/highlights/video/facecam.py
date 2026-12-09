@@ -11,7 +11,13 @@ the minimap; Doublelift bottom left), and layouts change, so it's found in each 
    where they end are its left and right edges. A border that isn't there (a webcam in a
    corner) is the screen's edge.
 
-No face in enough frames (the camera is off or covered): no webcam, and no Short.
+3. No face in enough frames (a cap over the eyes, like Rekkles's): a webcam in a corner
+   of the screen is still found without one, as the rectangle there whose top (or bottom)
+   border and inner side are still lines, wider than tall (the minimap is square), where
+   part of the picture moves (the streamer) and most doesn't (the room). Its face is
+   taken to be where it moves.
+
+Nothing found (the camera is off): no webcam, and no Short.
 
 The same still edges show the game's HUD at the bottom of the screen (abilities and all)
 and its score panel at the top right (kills, K/D/A, CS, clock), which a Short shows too.
@@ -46,6 +52,12 @@ GAP = 4  # pixels a thickened line may skip (where something covers it)
 EXACT_GAP = 12  # ...and a line on its exact row, which zigzags off it
 MIN_FILL = 0.5  # share of its length a line on its exact row must be drawn over
 SIDE_FILL = 0.9  # a still vertical line over this share of the webcam's height is a side
+# A webcam in a corner, found without a face: its size as a share of the screen's...
+CORNER_W = (0.15, 0.45)
+CORNER_H = (0.15, 0.5)
+CORNER_ASPECT = (1.1, 2.4)  # ...its width over its height (the minimap's is about 1)
+MOVE_STD = 20  # a pixel whose brightness varies this much across the frames moves...
+CORNER_MOVING = (0.05, 0.6)  # ...and the share of the webcam's pixels that do (the streamer)
 HUD_ROWS = 0.1  # the HUD is looked for in this share of the screen's bottom rows...
 HUD_DENSE = 0.1  # ...in the columns with still edges in this share of them
 HUD_GAP = 16  # gaps (pixels) between the HUD's parts
@@ -257,6 +269,56 @@ def _sides(raw: np.ndarray, face: Box, box: Box) -> Box:
     return Box(left, box.y, right - left + 1, box.h)
 
 
+def _corner_cam(raw: np.ndarray, frames: list[np.ndarray]) -> tuple[Box, Box] | None:
+    """A webcam in a corner of the screen, found without a face, and where the streamer is
+    in it (see the module's docstring): (webcam, a face-sized box where it moves)."""
+    h, w = raw.shape
+    thick = _thick(raw)
+    gray = np.stack([f.mean(axis=2) for f in frames])
+    moving = gray.std(axis=0) >= MOVE_STD
+    lo_w, hi_w = round(CORNER_W[0] * w), round(CORNER_W[1] * w)
+    lo_h, hi_h = round(CORNER_H[0] * h), round(CORNER_H[1] * h)
+    found: list[tuple[int, Box]] = []
+    for bottom in (True, False):
+        # The border's row, from the farthest from the corner (the biggest webcam) in.
+        rows = range(h - hi_h, h - lo_h + 1) if bottom else range(hi_h, lo_h - 1, -1)
+        for left in (True, False):
+            for y in rows:
+                run = _run(thick[y], 0 if left else w - 1, GAP)
+                if run is None:
+                    continue
+                y0, y1 = (y + 1, h) if bottom else (0, y)
+                fill = thick[y0 + 2 : y1 - 2].mean(axis=0)
+                reach = run[1] + 1 if left else w - run[0]
+                # The inner side: a still vertical line the border reaches, with none
+                # inside (a webcam next to the minimap makes one rectangle with it).
+                sides = [x for x in range(w) if fill[x] >= SIDE_FILL]
+                box = None
+                for cw in range(min(reach, hi_w), lo_w - 1, -1):
+                    edge = cw - 1 if left else w - cw
+                    if fill[edge] < SIDE_FILL:
+                        continue
+                    x0, x1 = (0, cw - 1) if left else (w - cw, w - 1)
+                    if any(x0 + 3 < x < x1 - 3 for x in sides):
+                        continue
+                    box = Box(x0, y0, cw, y1 - y0)
+                    break
+                if box is None or not CORNER_ASPECT[0] <= box.w / box.h <= CORNER_ASPECT[1]:
+                    continue
+                inside = moving[box.y : box.bottom, box.x : box.right]
+                if not CORNER_MOVING[0] <= inside.mean() <= CORNER_MOVING[1]:
+                    continue
+                found.append((box.w * box.h, box))
+                break  # the farthest row that makes a webcam is its border
+    if not found:
+        return None
+    box = max(found, key=lambda f: f[0])[1]
+    ys, xs = np.nonzero(moving[box.y : box.bottom, box.x : box.right])
+    size = round(0.2 * box.w)
+    cx, cy = box.x + int(np.median(xs)), box.y + int(np.percentile(ys, 25))
+    return box, Box(cx - size // 2, cy - size // 2, size, size)
+
+
 def find_hud(raw: np.ndarray, cam: Box) -> Box | None:
     """The game's HUD at the bottom of the screen (the champion's stats, portrait,
     abilities and items): the still edges in the bottom rows around the middle, apart from
@@ -332,11 +394,16 @@ def facecam_in(
     scale = screen_w / WORK_W
     detector = _detector(models)
     found = _steady_face([_faces(detector, f) for f in frames])
-    if found is None:
-        return None
-    face, share = found
     raw = still_edges(frames)
-    box = _find_box(face, raw)
+    if found is not None:
+        face, share = found
+        box = _find_box(face, raw)
+    else:
+        corner = _corner_cam(raw, frames)
+        if corner is None:
+            return None
+        box, face = corner
+        share = 0.0
     hud, score = find_hud(raw, box), find_score(raw)
     return Facecam(
         box.scaled(scale),

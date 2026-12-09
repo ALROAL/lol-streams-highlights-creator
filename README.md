@@ -74,8 +74,10 @@ streamer says as captions, the word being said lit up.
   the broadcast and checks its clock, finds the webcam, HUD and score panel on 24 frames
   taken across the game (a face detector, then the screen's still edges), follows the
   champion by its health bar, writes the captions with faster-whisper (run on this
-  computer) and renders it to `data/shorts/<streamer>/`. No face on stream: no Short, and
-  another play takes its time.
+  computer) and renders it to `data/shorts/<streamer>/`. A face the detector can't see (a
+  cap over the eyes, like Rekkles's) is fine if the webcam is in a corner of the screen:
+  it's found as the rectangle there that is partly moving (the streamer) and mostly still
+  (the room). No webcam found: no Short, and another play takes its time.
 - **Text:** "tyler1's triple kill on Draven #shorts". The description links the whole
   game's video when it's public by then, and the streamer's playlist. No result, no K/D/A.
 
