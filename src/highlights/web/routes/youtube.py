@@ -23,6 +23,7 @@ from highlights.models import (
     PlayerGame,
     Render,
     RiotAccount,
+    Short,
     UploadStatus,
     YouTubeVideo,
 )
@@ -127,14 +128,21 @@ def compare(videos: list[YouTubeVideo], key, today: date) -> list[Group]:
 
 
 def _game(v: YouTubeVideo) -> PlayerGame | None:
-    return v.render.player_game if v.render else None
+    source = v.render or v.short
+    return source.player_game if source else None
+
+
+def _length(v: YouTubeVideo) -> float | None:
+    source = v.render or v.short
+    return source.duration_s if source else None
 
 
 COMPARISONS = [
+    ("Kind", lambda v: "Short" if v.short_id else "Video"),
     ("Streamer", lambda v: _game(v).account.streamer.display_name if _game(v) else "?"),
     ("Champion", lambda v: champion_name(_game(v).champion) if _game(v) else "?"),
     ("Role", lambda v: POSITION_NAMES.get(_game(v).position, "?") if _game(v) else "?"),
-    ("Length", lambda v: length_bucket(v.render.duration_s if v.render else None)),
+    ("Length", lambda v: length_bucket(_length(v))),
 ]
 
 
@@ -178,6 +186,10 @@ def youtube_page(request: Request, session: SessionDep, sort: str = "published")
                 .selectinload(PlayerGame.match),
                 selectinload(YouTubeVideo.render)
                 .selectinload(Render.player_game)
+                .selectinload(PlayerGame.account)
+                .selectinload(RiotAccount.streamer),
+                selectinload(YouTubeVideo.short)
+                .selectinload(Short.player_game)
                 .selectinload(PlayerGame.account)
                 .selectinload(RiotAccount.streamer),
                 selectinload(YouTubeVideo.days),

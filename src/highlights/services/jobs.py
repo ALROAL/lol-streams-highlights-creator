@@ -96,6 +96,25 @@ COMMANDS: dict[str, Command] = {
             "12 hours: the newest, keeping the mix of streamers and roles.",
         ),
         Command(
+            "shorts pick",
+            "pick",
+            "Pick Shorts",
+            "Choose the plays to make into Shorts for the free Shorts times of the next 12 "
+            "hours: triple kills or more, and double kills in the first 9 minutes, from any "
+            "recent game on stream.",
+        ),
+        Command(
+            "shorts make",
+            "render",
+            "Make Shorts",
+            "Make the picked Shorts: download the play from the broadcast, find the webcam "
+            "and render it with captions.",
+            (
+                MAX,
+                Option("id", "int", "Short id", "Only this Short (makes it again)"),
+            ),
+        ),
+        Command(
             "download",
             "download",
             "Download",
@@ -113,8 +132,8 @@ COMMANDS: dict[str, Command] = {
             "youtube upload",
             "upload",
             "Upload to YouTube",
-            "Upload the approved videos that aren't on YouTube yet, scheduled as the YouTube "
-            "settings say, with their thumbnails.",
+            "Upload the approved videos and Shorts that aren't on YouTube yet, scheduled as "
+            "the YouTube and Shorts settings say, with their thumbnails.",
             (MATCH, MAX),
         ),
         Command(

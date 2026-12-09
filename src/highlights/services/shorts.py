@@ -1,0 +1,667 @@
+"""YouTube Shorts: a game's best play, 1080x1920, with the streamer's webcam on top and
+their words as captions (video/short.py).
+
+The plays (moments.short_plays): a triple kill or more at any time, or a double kill in
+the first 9 minutes, from any recent game checked on stream, not only the ones that get a
+video. Plays in a game's last minute are left out: they'd show who won.
+
+Shorts go out at their own publish times (the Shorts settings, between the videos'). The
+shorts pick step fills the free ones of the next 12 hours, newest plays first, a bigger
+play counting as newer and a streamer who just had one waiting, one Short per game; each
+pick keeps its time (slot_at) until it's uploaded with it. shorts make downloads the play's
+minute from the broadcast, finds the webcam, HUD and score panel on frames taken across
+the game, and renders it. It's approved as the videos are (review_videos), and the youtube
+upload step sends it, scheduled for its time.
+"""
+
+import logging
+import re
+import shutil
+import tempfile
+import time
+from collections import Counter
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import httpx
+from PIL import Image
+from sqlalchemy import and_, or_, select
+from sqlalchemy.orm import Session, selectinload
+
+from highlights.config import Settings
+from highlights.ddragon import DataDragon
+from highlights.models import (
+    AccountStatus,
+    Match,
+    OffsetSource,
+    PlayerGame,
+    Render,
+    ReviewStatus,
+    RiotAccount,
+    Short,
+    ShortStatus,
+    Streamer,
+    UploadStatus,
+    YouTubeAccount,
+    YouTubeVideo,
+)
+from highlights.moments import Moment, Play, short_plays
+from highlights.services import youtube as yt
+from highlights.services.downloads import DownloadError, check_disk
+from highlights.services.render import MULTI_KILLS, GameFacts, game_facts, zero_near
+from highlights.video.cards import CardError, Fonts
+from highlights.video.facecam import Box, Facecam, facecam_in
+from highlights.video.frames import BroadcastReader, FrameError
+from highlights.video.hls import HLSError, download_section
+from highlights.video.render import probe
+from highlights.video.short import SRC_H, SRC_W, ShortError, render_short
+
+log = logging.getLogger(__name__)
+
+HORIZON = timedelta(hours=12)  # publish times filled ahead
+LEAD = timedelta(hours=1)  # a Short takes minutes to make and upload
+STUCK_AFTER = timedelta(days=1)  # a pick not made by then is given up
+MIX_WINDOW = timedelta(days=7)  # the streamer mix is kept over this period
+BURST_WINDOW = timedelta(hours=24)  # a streamer's Shorts in this period count again
+KILL_H = 12.0  # hours newer per kill above a double
+MIN_EXCESS = -1.0  # being under one's share helps this much at most
+MAX_ATTEMPTS = 3
+RETRY_AFTER = timedelta(minutes=30)
+STALE_AFTER = timedelta(hours=1)  # a Short still "running" after this was interrupted
+MARGIN_S = 15.0  # broadcast downloaded around the Short, for the clock check
+MAX_DRIFT_S = 5.0  # a clock reading further off than this from the broadcast's is a misread
+LAYOUT_HEIGHT = 720  # frames for the layout are taken at this quality (smaller segments)
+LAYOUT_EDGE_S = 60.0  # ...from this far into the game to this far from its end
+LAYOUT_WORKERS = 4
+BYTES_PER_SECOND = 2e6  # the broadcast and the Short, with some margin
+TRANSCRIPT_MAX = 2000
+NO_WEBCAM = "No webcam on stream"
+NO_WEBCAM_WAIT = timedelta(days=3)  # a streamer without one is left out this long
+# A webcam found wider or taller than this share of the screen is its frame not found (a
+# camera without one, over a busy game): the streamer's last one is used, if the face is in it.
+MAX_CAM_W, MAX_CAM_H = 0.5, 0.6
+REUSE_WINDOW = timedelta(days=14)
+TAGS_MAX = 450
+
+WAITING = "waiting"  # on its way to YouTube
+MADE = "made"  # its upload is queued, or done
+
+
+class ShortFailed(Exception):
+    """`final`: trying again won't help (no webcam on stream)."""
+
+    def __init__(self, message: str, final: bool = False) -> None:
+        super().__init__(message)
+        self.final = final
+
+
+def models_dir(settings: Settings) -> Path:
+    return settings.data_dir / "models"
+
+
+def short_path(s: Short) -> Path:
+    """Where a Short goes, relative to the data directory."""
+    pg = s.player_game
+    return Path("shorts") / pg.account.streamer.twitch_login / f"{pg.match_id}_{s.t:.0f}.mp4"
+
+
+def play_name(kills: int) -> str:
+    return MULTI_KILLS.get(kills, MULTI_KILLS[5]).lower()
+
+
+# -- picking ---------------------------------------------------------------------------
+
+
+def short_state(s: Short, at: datetime) -> str:
+    """What became of a picked Short: waiting, made, or why it was given up."""
+    v = s.youtube
+    if v is not None:
+        return "upload failed" if v.status == UploadStatus.FAILED else MADE
+    if s.review_status == ReviewStatus.REJECTED:
+        return "rejected"
+    if s.deleted_at is not None:
+        return "deleted"
+    if s.status == ShortStatus.DONE:
+        return WAITING  # waiting for its upload (or your approval)
+    if s.status == ShortStatus.FAILED and s.attempts >= MAX_ATTEMPTS:
+        return f"failed: {s.error}" if s.error else "failed"
+    if s.picked_at < at - STUCK_AFTER:
+        return "not made in time"
+    return WAITING
+
+
+@dataclass
+class ShortPick:
+    game: PlayerGame
+    play: Play
+    slot: datetime
+    age_h: float
+    effective_h: float
+
+    def describe(self, tz) -> str:
+        pg = self.game
+        return (
+            f"{self.slot.astimezone(tz):%a %b %d %H:%M}  {pg.account.streamer.display_name}'s "
+            f"{play_name(self.play.kills)} on {pg.champion} at {_clock(self.play.t)}: game ended "
+            f"{self.age_h:.0f} h ago, counts as {self.effective_h:.0f} h"
+        )
+
+
+@dataclass
+class ShortPickReport:
+    picks: list[ShortPick] = field(default_factory=list)
+    replanned: list[tuple[Short, datetime]] = field(default_factory=list)
+    dropped: list[tuple[Short, str]] = field(default_factory=list)
+    free_regular: int = 0
+    free_extra: int = 0
+    candidates: int = 0
+    extras_used: bool = False
+
+
+def _clock(seconds: float) -> str:
+    s = max(0, round(seconds))
+    return f"{s // 60}:{s % 60:02d}"
+
+
+def best_play(pg: PlayerGame) -> Play | None:
+    """The game's biggest play worth a Short (the earliest of equals), leaving out those
+    Twitch muted (for music): without the streamer's voice there's no Short."""
+    plays = short_plays([Moment.from_dict(m) for m in pg.moments or []], float(pg.match.duration_s))
+    zero = pg.vod_offset_s
+    if pg.vod is not None and zero is not None:
+        plays = [p for p in plays if not pg.vod.muted_overlap(zero + p.start, zero + p.end)]
+    return max(plays, key=lambda p: (p.kills, -p.t), default=None)
+
+
+def no_webcam(session: Session, at: datetime) -> set[int]:
+    """Streamers whose last Short, in the last days, failed for want of a face on stream:
+    they're left out for a while rather than failing again."""
+    last: dict[int, Short] = {}
+    for s in session.scalars(
+        select(Short)
+        .where(Short.finished_at >= at - NO_WEBCAM_WAIT)
+        .options(selectinload(Short.player_game).selectinload(PlayerGame.account))
+        .order_by(Short.finished_at)
+    ):
+        last[s.player_game.account.streamer_id] = s
+    return {
+        streamer
+        for streamer, s in last.items()
+        if s.status == ShortStatus.FAILED and (s.error or "").startswith(NO_WEBCAM)
+    }
+
+
+def candidates(session: Session, settings: Settings, at: datetime) -> list[tuple[PlayerGame, Play]]:
+    """Recent games checked on stream with a play worth a Short, from a match that has no
+    Short yet."""
+    query = (
+        select(PlayerGame)
+        .join(RiotAccount)
+        .join(Streamer)
+        .join(Match)
+        .where(
+            Streamer.active,
+            RiotAccount.status == AccountStatus.CONFIRMED,
+            PlayerGame.offset_source == OffsetSource.CLOCK,
+            PlayerGame.vod_id.is_not(None),
+            PlayerGame.moments.is_not(None),
+            PlayerGame.largest_multi_kill >= 2,
+            or_(PlayerGame.skip_reason.is_(None), PlayerGame.skip_reason != "remake"),
+            Match.ended_at >= at - timedelta(hours=settings.pick_max_age_h),
+        )
+        .options(
+            selectinload(PlayerGame.account).selectinload(RiotAccount.streamer),
+            selectinload(PlayerGame.match),
+            selectinload(PlayerGame.vod),
+        )
+        .order_by(Match.ended_at.desc())
+    )
+    done = set(session.scalars(select(PlayerGame.match_id).join(Short)))
+    skip = no_webcam(session, at)
+    found = []
+    for pg in session.scalars(query):
+        if pg.match_id in done or pg.account.streamer_id in skip:
+            continue
+        play = best_play(pg)
+        if play is not None:
+            found.append((pg, play))
+            done.add(pg.match_id)  # two tracked players in one game: one Short is enough
+    return found
+
+
+class StreamerMix:
+    """Shorts per streamer over the last 7 days, and in the last 24 hours."""
+
+    def __init__(self, recent: list[Short], streamers: set[int], at: datetime) -> None:
+        self.by_streamer = Counter(s.player_game.account.streamer_id for s in recent)
+        self.burst = Counter(
+            s.player_game.account.streamer_id for s in recent if s.picked_at >= at - BURST_WINDOW
+        )
+        self.total = len(recent)
+        self.streamers = streamers | set(self.by_streamer)
+
+    def penalty(self, pg: PlayerGame) -> float:
+        s = pg.account.streamer_id
+        fair = self.total / len(self.streamers) if self.streamers else 0.0
+        return max(MIN_EXCESS, self.by_streamer[s] - fair) + self.burst[s]
+
+    def add(self, pg: PlayerGame) -> None:
+        self.by_streamer[pg.account.streamer_id] += 1
+        self.burst[pg.account.streamer_id] += 1
+        self.total += 1
+
+
+def _loaded(query):
+    return query.options(
+        selectinload(Short.player_game).selectinload(PlayerGame.account),
+        selectinload(Short.player_game).selectinload(PlayerGame.match),
+        selectinload(Short.youtube),
+    )
+
+
+def plan_short_picks(
+    session: Session, settings: Settings, at: datetime | None = None
+) -> ShortPickReport:
+    """Work out the picks (and new times for late ones) without saving anything."""
+    at = at or yt.now()
+    report = ShortPickReport()
+    schedule = yt.Schedule.for_shorts(settings)
+
+    held = list(
+        session.scalars(
+            _loaded(
+                select(Short).where(
+                    Short.slot_at.is_not(None),
+                    or_(Short.picked_at >= at - MIX_WINDOW, Short.slot_at >= at),
+                )
+            )
+        )
+    )
+    dead: set[int] = set()
+    late: list[Short] = []
+    for s in held:
+        state = short_state(s, at)
+        if state not in (WAITING, MADE):
+            dead.add(s.id)
+            report.dropped.append((s, state))
+        elif state == WAITING and s.slot_at < at + yt.MIN_LEAD:  # can't make its time
+            late.append(s)
+    late_ids = {s.id for s in late}
+
+    taken = yt.short_slots_taken(session, include_picks=False) | {
+        s.slot_at for s in held if s.id not in dead and s.id not in late_ids
+    }
+    start, end = at + LEAD, at + HORIZON
+    free = [
+        (t, extra) for t, extra, _ in schedule.slots(start, days=3) if t <= end and t not in taken
+    ]
+    for s, (t, _) in zip(sorted(late, key=lambda s: s.picked_at), free, strict=False):
+        report.replanned.append((s, t))
+        taken.add(t)
+    free = [(t, extra) for t, extra in free if t not in taken]
+    report.free_regular = sum(not extra for _, extra in free)
+    report.free_extra = sum(extra for _, extra in free)
+
+    pool = candidates(session, settings, at)
+    report.candidates = len(pool)
+    report.extras_used = len(pool) > report.free_regular
+    recent = [
+        s
+        for s in session.scalars(_loaded(select(Short).where(Short.picked_at >= at - MIX_WINDOW)))
+        if s.id not in dead and short_state(s, at) in (WAITING, MADE)
+    ]
+    mix = StreamerMix(recent, {pg.account.streamer_id for pg, _ in pool}, at)
+
+    def age_h(pg: PlayerGame) -> float:
+        return max(0.0, (at - pg.match.ended_at).total_seconds() / 3600)
+
+    def effective_h(pg: PlayerGame, play: Play) -> float:
+        return age_h(pg) - KILL_H * (play.kills - 2) + settings.pick_variety_h * mix.penalty(pg)
+
+    for slot, extra in free:
+        if not pool or (extra and not report.extras_used):
+            continue
+        pg, play = min(pool, key=lambda c: (effective_h(*c), c[0].id))
+        report.picks.append(ShortPick(pg, play, slot, age_h(pg), effective_h(pg, play)))
+        pool = [c for c in pool if c[0].match_id != pg.match_id]
+        mix.add(pg)
+        taken.add(slot)
+    return report
+
+
+def apply_short_picks(session: Session, report: ShortPickReport, at: datetime) -> list[Short]:
+    for s, _ in report.dropped:
+        s.slot_at = None
+    for s, t in report.replanned:
+        s.slot_at = t
+    made = []
+    for p in report.picks:
+        s = Short(
+            player_game=p.game,
+            t=p.play.t,
+            kills=p.play.kills,
+            start_s=p.play.start,
+            end_s=p.play.end,
+            picked_at=at,
+            slot_at=p.slot,
+            status=ShortStatus.PICKED,
+            title="",
+            description="",
+            attempts=0,
+            review_status=ReviewStatus.PENDING,
+        )
+        session.add(s)
+        made.append(s)
+    return made
+
+
+# -- making ----------------------------------------------------------------------------
+
+
+def shorts_to_make(session: Session, limit: int | None = None) -> list[Short]:
+    """Picked Shorts not made yet (or due a retry), the soonest to be published first."""
+    now = datetime.now(UTC)
+    query = (
+        select(Short)
+        .where(
+            Short.slot_at.is_not(None),
+            or_(
+                Short.status == ShortStatus.PICKED,
+                and_(
+                    Short.status == ShortStatus.FAILED,
+                    Short.attempts < MAX_ATTEMPTS,
+                    Short.finished_at < now - RETRY_AFTER,
+                ),
+                and_(Short.status == ShortStatus.RUNNING, Short.started_at < now - STALE_AFTER),
+            ),
+        )
+        .order_by(Short.slot_at)
+    )
+    if limit:
+        query = query.limit(limit)
+    return list(session.scalars(query))
+
+
+def layout_to_dict(cam: Facecam) -> dict[str, Any]:
+    def box(b: Box | None) -> list[int] | None:
+        return [b.x, b.y, b.w, b.h] if b is not None else None
+
+    return {
+        "cam": box(cam.box),
+        "face": box(cam.face),
+        "hud": box(cam.hud),
+        "score": box(cam.score),
+        "share": round(cam.share, 2),
+    }
+
+
+def layout_from_dict(d: dict[str, Any]) -> Facecam:
+    def box(v: list[int] | None) -> Box | None:
+        return Box(*v) if v else None
+
+    return Facecam(box(d["cam"]), box(d["face"]), d.get("share", 1.0), box(d.get("hud")),
+                   box(d.get("score")))  # fmt: skip
+
+
+def find_layout(reader: BroadcastReader, pg: PlayerGame, models: Path) -> Facecam | None:
+    """The webcam, HUD and score panel, from frames taken across the game on the broadcast
+    (a Short's own minute is too short to tell the screen's still parts from the game's)."""
+    zero, duration = pg.vod_offset_s, float(pg.match.duration_s)
+    assert pg.vod_id is not None and zero is not None
+    span = max(duration - 2 * LAYOUT_EDGE_S, 60.0)
+    first = min(LAYOUT_EDGE_S, duration / 4)
+    n = 24
+    times = [zero + first + span * (i + 0.5) / n for i in range(n)]
+    reader.playlist(pg.vod_id)  # fetched once, before the threads share it
+
+    def frame(t: float) -> Image.Image | None:
+        try:
+            return reader.frame_at(pg.vod_id, t)
+        except FrameError as exc:
+            log.warning("%s: %s", pg.match_id, exc)
+            return None
+
+    with ThreadPoolExecutor(LAYOUT_WORKERS) as pool:
+        frames = [f for f in pool.map(frame, times) if f is not None]
+    return facecam_in(frames, models, samples=n)
+
+
+def credible(box: Box) -> bool:
+    return box.w <= MAX_CAM_W * SRC_W and box.h <= MAX_CAM_H * SRC_H
+
+
+def earlier_webcam(session: Session, pg: PlayerGame, face: Box) -> Box | None:
+    """The webcam of the streamer's latest Short whose box holds this face."""
+    cx, cy = face.x + face.w / 2, face.y + face.h / 2
+    for s in session.scalars(
+        select(Short)
+        .join(PlayerGame)
+        .join(RiotAccount)
+        .where(
+            RiotAccount.streamer_id == pg.account.streamer_id,
+            Short.status == ShortStatus.DONE,
+            Short.layout.is_not(None),
+            Short.finished_at >= yt.now() - REUSE_WINDOW,
+        )
+        .order_by(Short.finished_at.desc())
+    ):
+        box = Box(*s.layout["cam"])
+        if credible(box) and box.x <= cx <= box.right and box.y <= cy <= box.bottom:
+            return box
+    return None
+
+
+def _workdir(settings: Settings) -> tempfile.TemporaryDirectory:
+    base = settings.data_dir / "tmp"
+    base.mkdir(parents=True, exist_ok=True)
+    return tempfile.TemporaryDirectory(dir=base)
+
+
+def make_short(
+    session: Session,
+    s: Short,
+    settings: Settings,
+    dd: DataDragon,
+    reader: BroadcastReader,
+    layout_reader: BroadcastReader,
+    on_step: Callable[[str], None] | None = None,
+) -> Short:
+    """Make one picked Short. Records the outcome either way."""
+    pg = s.player_game
+    step = on_step or (lambda _: None)
+    relative = short_path(s)
+    out = settings.data_dir / relative
+
+    s.path = relative.as_posix()
+    s.status = ShortStatus.RUNNING
+    s.attempts = (s.attempts or 0) + 1
+    s.error = None
+    s.started_at = datetime.now(UTC)
+    s.finished_at = None
+    session.commit()
+
+    began = time.monotonic()
+    try:
+        vod, zero = pg.vod, pg.vod_offset_s
+        if vod is None or zero is None:
+            raise ShortFailed("The game isn't placed in a broadcast", final=True)
+        facts = game_facts(pg, dd)
+        s.title = short_title(facts, s.kills)
+        s.description = short_description(facts, s.kills)
+        length = s.end_s - s.start_s
+        with _workdir(settings) as tmp:
+            work = Path(tmp)
+            check_disk(work, (length + 2 * MARGIN_S) * BYTES_PER_SECOND, settings.min_free_disk_gb)
+            step("Downloading the play")
+            playlist = reader.playlist(vod.id, refresh=True)
+            a, b = zero + s.start_s - MARGIN_S, zero + s.end_s + MARGIN_S
+            if playlist.duration < b:
+                raise ShortFailed(f"The broadcast is {playlist.duration:.0f}s long: no play yet")
+            clip = work / "play.mp4"
+            first, _ = download_section(
+                reader.client, playlist, max(0.0, a), b, clip, workers=settings.download_workers
+            )
+            expected = zero - first  # in-game 0:00 in the file
+            read = zero_near(clip, expected + s.start_s)
+            if read is not None and abs(read - expected) > MAX_DRIFT_S:
+                log.warning("%s: the clock says 0:00 is at %.1fs, not %.1fs: a misread",
+                            pg.match_id, read, expected)  # fmt: skip
+                read = None
+            at0 = read if read is not None else expected
+
+            if s.layout is None:
+                step("Finding the webcam")
+                cam = find_layout(layout_reader, pg, models_dir(settings))
+                if cam is None:
+                    raise ShortFailed(f"{NO_WEBCAM} (no face found)", final=True)
+                layout = layout_to_dict(cam)
+                if not credible(cam.box):
+                    box = earlier_webcam(session, pg, cam.face)
+                    if box is None:
+                        raise ShortFailed("The webcam's frame wasn't found", final=True)
+                    layout |= {"cam": [box.x, box.y, box.w, box.h], "reused": True}
+                s.layout = layout
+                session.commit()
+            cam = layout_from_dict(s.layout)
+
+            step("Rendering")
+            part = work / "short.mp4"
+            words = render_short(
+                clip, at0 + s.start_s, length, cam.box, cam.face, facts.streamer,
+                Fonts.in_assets(settings.assets_dir), models_dir(settings), part, work,
+                hud=cam.hud, score=cam.score, preset=settings.render_preset,
+                crf=settings.render_crf,
+            )  # fmt: skip
+            out.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(part, out)
+        s.transcript = " ".join(w.text for w in words)[:TRANSCRIPT_MAX] or None
+        s.duration_s = round(probe(out)[0], 2)
+        s.size_bytes = out.stat().st_size
+        s.make_s = round(time.monotonic() - began, 1)
+        s.status = ShortStatus.DONE
+        s.deleted_at = None
+        if settings.review_videos:
+            s.review_status, s.reviewed_at = ReviewStatus.PENDING, None
+        elif s.review_status != ReviewStatus.REJECTED:
+            s.review_status, s.reviewed_at = ReviewStatus.APPROVED, datetime.now(UTC)
+    except (
+        ShortFailed,
+        ShortError,
+        CardError,
+        DownloadError,
+        HLSError,
+        FrameError,
+        httpx.HTTPError,
+        OSError,
+    ) as exc:
+        s.status = ShortStatus.FAILED
+        s.error = str(exc)[:300]
+        if isinstance(exc, ShortFailed) and exc.final:
+            s.attempts = MAX_ATTEMPTS
+    except BaseException:
+        s.status = ShortStatus.FAILED
+        s.error = "Interrupted"
+        raise
+    finally:
+        s.finished_at = datetime.now(UTC)
+        session.commit()
+    return s
+
+
+# -- text ------------------------------------------------------------------------------
+
+
+def short_title(facts: GameFacts, kills: int) -> str:
+    """ "tyler1's triple kill on Draven #shorts". Nothing about who won."""
+    return f"{facts.streamer}'s {play_name(kills)} on {facts.champion} #shorts"[:100]
+
+
+def _hashtag(text: str) -> str:
+    return "#" + re.sub(r"[^0-9A-Za-z]", "", text)
+
+
+def short_description(
+    facts: GameFacts, kills: int, full_game: str | None = None, more: str | None = None
+) -> str:
+    """No result and no K/D/A, as for the videos. `full_game`: the game's video, if it's
+    public by the time the Short is; `more`: the streamer's playlist."""
+    lines = [
+        f"{facts.streamer}'s {play_name(kills)} on {facts.champion} {facts.position} "
+        f"({facts.queue}, {facts.day.day} {facts.day:%B %Y}).",
+        "",
+    ]
+    if full_game:
+        lines.append(f"The whole game: {full_game}")
+    if more:
+        lines.append(f"More {facts.streamer} highlights: {more}")
+    lines += [f"{facts.streamer} on Twitch: https://www.twitch.tv/{facts.login}", ""]
+    tags = ("shorts", "LeagueOfLegends", facts.streamer, facts.champion)
+    lines.append(" ".join(_hashtag(t) for t in tags))
+    return "\n".join(lines)
+
+
+def short_tags(facts: GameFacts, kills: int) -> list[str]:
+    play = play_name(kills)
+    candidates = [
+        facts.streamer,
+        facts.login,
+        f"{facts.streamer} {play}",
+        facts.champion,
+        f"{facts.champion} {play}",
+        "League of Legends",
+        "LoL",
+        "shorts",
+        "League of Legends shorts",
+    ]
+    tags: list[str] = []
+    seen: set[str] = set()
+    used = 0
+    for tag in candidates:
+        key = tag.lower()
+        cost = len(tag) + 1 + (2 if " " in tag else 0)
+        if not tag or key in seen or used + cost > TAGS_MAX:
+            continue
+        seen.add(key)
+        tags.append(tag)
+        used += cost
+    return tags
+
+
+def full_game_url(session: Session, s: Short, when: datetime | None) -> str | None:
+    """The game's video on YouTube, if it's public by `when` (the Short's publish time;
+    None: now)."""
+    when = when or yt.now()
+    for v in session.scalars(
+        select(YouTubeVideo)
+        .join(YouTubeVideo.render)
+        .join(Render.player_game)
+        .where(
+            PlayerGame.match_id == s.player_game.match_id,
+            YouTubeVideo.status == UploadStatus.UPLOADED,
+            YouTubeVideo.video_id.is_not(None),
+        )
+    ):
+        if v.yt_status in ("failed", "rejected", "deleted", "missing"):
+            continue
+        public = v.privacy == "public" or (
+            v.privacy == "private" and v.publish_at is not None and v.publish_at <= when
+        )
+        if public:
+            return v.url
+    return None
+
+
+def upload_text(
+    session: Session, s: Short, account: YouTubeAccount, dd: DataDragon, when: datetime | None
+) -> tuple[str, str, list[str]]:
+    """Title, description and tags as they're sent: with the links known at upload."""
+    facts = game_facts(s.player_game, dd)
+    playlist = (account.playlists or {}).get(facts.login)
+    more = f"https://www.youtube.com/playlist?list={playlist}" if playlist else None
+    title = s.title or short_title(facts, s.kills)
+    description = short_description(facts, s.kills, full_game_url(session, s, when), more)
+    return title, description, short_tags(facts, s.kills)

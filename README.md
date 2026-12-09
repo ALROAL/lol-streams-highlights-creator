@@ -27,8 +27,8 @@ them.
 ### Running on its own
 
 Nothing needs doing by hand once it's set up. Every 2 hours the worker runs **sync →
-pick → download → render → youtube upload → youtube stats → cleanup** (Settings →
-Automation):
+pick → shorts pick → download → render → shorts make → youtube upload → youtube stats →
+cleanup** (Settings → Automation):
 
 - **sync** finds the streamers' new games and where they are in the broadcasts.
 - **pick** chooses which games become videos. There are more good games than publish
@@ -42,15 +42,46 @@ Automation):
   a day. The extra publish times are only filled when there are more games than regular
   times. A picked game that fails (its download or render fails 3 times, or it isn't made
   within a day) is given up and another one takes its time.
+- **shorts pick** and **shorts make** do the same for the YouTube Shorts (see "Shorts").
 - **download** and **render** only make the picked games. Videos are approved as soon as
   they're rendered (Settings → Automation → Review before upload brings back the review).
-- **youtube upload** sends them, scheduled for their publish time.
+- **youtube upload** sends the videos and Shorts, scheduled for their publish time.
 - **cleanup** deletes what isn't needed: a downloaded game once its video is uploaded, a
-  video once it's public on YouTube (thumbnails stay), and downloads, videos that never
-  made it to YouTube and previews 4 days after the game (Settings → Storage). The panel
-  shows when a file was deleted.
+  video or Short once it's public on YouTube (thumbnails stay), and downloads, videos and
+  Shorts that never made it to YouTube and previews 4 days after the game (Settings →
+  Storage). The panel shows when a file was deleted.
 
-`highlights pick --dry-run` and `highlights cleanup --dry-run` show what they would do.
+`highlights pick --dry-run`, `highlights shorts pick --dry-run` and `highlights cleanup
+--dry-run` show what they would do.
+
+### Shorts
+
+A Short is one play, 1080x1920: the streamer's webcam on top, the game below following
+their champion, the game's score panel and HUD (abilities and all), and what the
+streamer says as captions, the word being said lit up.
+
+- **Which plays:** a triple kill or more at any time, or a double kill in the first 9
+  minutes, from any game of the last 48 hours checked on stream, not only the games that
+  get a video. Plays in a game's last minute are left out (they'd show who won). For
+  these, sync also fetches the timeline of every game with a multi-kill and checks it
+  against the in-game clock.
+- **When:** at their own times, between the videos' (5 a day: weekdays 10:30, 13:30,
+  16:30, 19:30, 22:30; Settings → Shorts, with the YouTube time zone and holidays).
+  **shorts pick** fills the free ones of the next 12 hours, newest plays first; a triple
+  kill counts as 12 hours newer than a double, and a streamer who just had one waits.
+  One Short per game.
+- **Making one** (about half a minute): **shorts make** downloads the play's minute from
+  the broadcast and checks its clock, finds the webcam, HUD and score panel on 24 frames
+  taken across the game (a face detector, then the screen's still edges), follows the
+  champion by its health bar, writes the captions with faster-whisper (run on this
+  computer) and renders it to `data/shorts/<streamer>/`. No face on stream: no Short, and
+  another play takes its time.
+- **Text:** "tyler1's triple kill on Draven #shorts". The description links the whole
+  game's video when it's public by then, and the streamer's playlist. No result, no K/D/A.
+
+The face detector (OpenCV's YuNet) and the speech model are downloaded to `data/models/`
+the first time. The Shorts page of the panel shows the upcoming ones and plays them;
+reject one there before it's uploaded, or make it again.
 
 ### Finding accounts we don't know about
 
@@ -119,6 +150,7 @@ game to `data/previews/` without touching its saved video, to try a look.
 |---|---|
 | Dashboard | How many games are at each step, recent jobs, whether the worker runs and the Riot and Twitch keys work, disk space, what needs attention. Buttons for the main commands. |
 | Jobs | Run any command (sync, discover, pick, download, render, clean up, find an account, load the streamers file) or a pipeline of several steps; follow a job's progress and output live; stop it; run it again. |
+| Shorts | The plays picked for the Shorts times and the Shorts made of them: watch them, see their publish time and captions, reject one before it's uploaded (or approve them, with the review turned on), make one again. |
 | Videos | The rendered videos: watch them (the chapters jump through the video), edit the title and description, make the thumbnail again, render again, reject one before it's uploaded (or approve them, with the review turned on). An uploaded video's page shows its YouTube statistics and audience retention, with the chapters marked. |
 | Games | Every game with its score, moments, clips, players and builds, where it sits in the broadcast, whether it was picked and its download. Tick games in the list (or open one) and press **Make the video(s)** to download and render them, whatever their score. |
 | Broadcasts | The streamers' recordings, with a timeline of the games in each. |
@@ -126,7 +158,7 @@ game to `data/previews/` without touching its saved video, to try a look.
 | Streamers | Add streamers and Riot accounts (looked up through Riot), confirm or reject accounts, keep notes. |
 | Settings | Every setting, grouped, with help. Values saved here override `.env` (and are checked before they're saved); secrets are never shown. Includes the schedule. |
 | Database | Browse and filter every table, open a row in full, and run read-only SQL. |
-| YouTube | Connect the channel, follow the upload queue and the scheduled videos, and see how the videos do: views per day, a table of every video (views, first 7 days, watch time, average view, thumbnail click rate, likes, subscribers) and comparisons by streamer, champion, role and length. |
+| YouTube | Connect the channel, follow the upload queue and the scheduled videos, and see how the videos and Shorts do: views per day, a table of every video (views, first 7 days, watch time, average view, thumbnail click rate, likes, subscribers) and comparisons by kind (video or Short), streamer, champion, role and length. |
 
 Commands run in the **worker** container, not in the panel: the panel adds a row to the
 `jobs` table and the worker runs it as `highlights <command>`, saving the output and the
@@ -213,6 +245,7 @@ too.
 | 3 | Rendering with ffmpeg, thumbnails | done |
 | 4 | Admin panel (FastAPI + HTMX) and worker | done |
 | 5 | YouTube upload, scheduling and analytics | done |
+| 6 | YouTube Shorts of the best plays | done |
 
 ## Quick start (Docker)
 
@@ -265,10 +298,13 @@ less than `MIN_FREE_DISK_GB` (20 GB) would be left.
 | `highlights thumbnail MATCH_ID` | Make a game's thumbnail again |
 | `highlights videos` | List the rendered videos |
 | `highlights youtube status` | The connected channel and the uploads |
-| `highlights youtube upload` | Upload the approved videos not on YouTube yet (`--match ID`, `--max N`); an interrupted upload resumes |
+| `highlights youtube upload` | Upload the approved videos and Shorts not on YouTube yet (`--match ID`, `--max N`); an interrupted upload resumes |
 | `highlights youtube text` | Make the titles and descriptions again (not those edited by hand) and update the videos on YouTube (`--match ID`, `--dry-run`) |
 | `highlights youtube stats` | Read the channel's and the videos' statistics from YouTube (`--match ID`) |
-| `highlights cleanup` | Delete the downloads and videos that aren't needed any more (`--dry-run`) |
+| `highlights shorts pick` | Pick the plays to make into Shorts for the free Shorts times of the next 12 hours (`--dry-run`) |
+| `highlights shorts make` | Make the picked Shorts (`--max N`, `--dry-run`; `--id N` makes one again) |
+| `highlights shorts list` | The Shorts picked lately: publish time, what became of them (`--days N`) |
+| `highlights cleanup` | Delete the downloads, videos and Shorts that aren't needed any more (`--dry-run`) |
 | `highlights discover` | Look for games on stream that no known account explains |
 | `highlights unknown` | List those games with links and screenshots (`unknown ignore ID` hides one) |
 | `highlights games` | List the stored games: score, highlights, position in the broadcast, download |

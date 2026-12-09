@@ -2,9 +2,9 @@
 
 - A downloaded game, once its video is uploaded (videos aren't made again).
 - A video, once it's public on YouTube. Its thumbnail stays (it's small, and the panel
-  shows it).
-- Downloads, and videos that never made it to YouTube, delete_after_days after the game:
-  they're too old to be picked by then.
+  shows it). The same for Shorts.
+- Downloads, and videos and Shorts that never made it to YouTube, delete_after_days after
+  the game: they're too old to be picked by then.
 - Previews (render --preview) older than that, and scratch folders an interrupted render
   left behind.
 
@@ -26,6 +26,8 @@ from highlights.models import (
     PlayerGame,
     Render,
     RenderStatus,
+    Short,
+    ShortStatus,
     UploadStatus,
     YouTubeVideo,
 )
@@ -40,7 +42,7 @@ class Removal:
     path: Path
     size: int  # bytes, 0 if the file is already gone
     reason: str
-    row: Download | Render | None = None
+    row: Download | Render | Short | None = None
 
 
 def _size(path: Path) -> int:
@@ -115,6 +117,30 @@ def plan_cleanup(session: Session, settings: Settings, at: datetime | None = Non
             continue
         path = data / r.path
         found.append(Removal(path, _size(path), reason, r))
+
+    shorts = session.scalars(
+        select(Short)
+        .where(
+            Short.status == ShortStatus.DONE,
+            Short.deleted_at.is_(None),
+            Short.path.is_not(None),
+        )
+        .options(
+            selectinload(Short.player_game).selectinload(PlayerGame.match),
+            selectinload(Short.youtube),
+        )
+    )
+    for s in shorts:
+        v = s.youtube
+        game = s.player_game.match.started_at
+        if public_on_youtube(v, at):
+            reason = "Short public on YouTube"
+        elif game < old and not _wanted_by_youtube(v):
+            reason = f"Short too old and not on YouTube (game of {game:%b %d})"
+        else:
+            continue
+        path = data / s.path
+        found.append(Removal(path, _size(path), reason, s))
 
     previews = data / "previews"
     if previews.is_dir():

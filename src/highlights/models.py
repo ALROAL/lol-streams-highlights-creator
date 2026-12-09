@@ -3,8 +3,9 @@
 streamers ─< riot_accounts ─< player_games >─ matches
 streamers ─< vods ─< player_games ─ downloads
                          player_games ─ renders (the highlight video)
+                         player_games ─< shorts (YouTube Shorts of its best plays)
              vods ─< unknown_games (games on stream no known account explains)
-                         renders ─ youtube_videos ─< youtube_video_days
+                renders, shorts ─ youtube_videos ─< youtube_video_days
 youtube_accounts (the connected channel)
 jobs (commands run by the worker for the admin panel), app_settings (the panel's settings)
 
@@ -98,6 +99,13 @@ class UnknownStatus(enum.StrEnum):
     OPEN = "open"  # no known account explains it yet
     RESOLVED = "resolved"  # matched to a game of one of the streamer's accounts
     IGNORED = "ignored"  # e.g. a replay or someone else's game on screen
+
+
+class ShortStatus(enum.StrEnum):
+    PICKED = "picked"  # chosen for a publish time, not made yet
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
 
 
 class UploadStatus(enum.StrEnum):
@@ -201,6 +209,7 @@ class PlayerGame(Base):
     deaths: Mapped[int]
     assists: Mapped[int]
     score: Mapped[float]
+    largest_multi_kill: Mapped[int | None]  # 2 = a double kill (Riot's largestMultiKill)
     skip_reason: Mapped[str | None] = mapped_column(String(64))
     # [{"kind": "KILL", "t": 312.5, "detail": null}, ...]; null until the timeline is read.
     moments: Mapped[list[dict[str, Any]] | None]
@@ -232,6 +241,7 @@ class PlayerGame(Base):
     render: Mapped["Render | None"] = relationship(
         back_populates="player_game", passive_deletes=True
     )
+    shorts: Mapped[list["Short"]] = relationship(back_populates="player_game", passive_deletes=True)
 
     __table_args__ = (
         UniqueConstraint("match_id", "account_id"),
@@ -361,6 +371,52 @@ class Render(Base):
     youtube: Mapped["YouTubeVideo | None"] = relationship(back_populates="render")
 
 
+class Short(Base):
+    """A YouTube Short of one of a game's plays (services/shorts.py), from its pick for a
+    publish time to the video, ready to upload."""
+
+    __tablename__ = "shorts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    player_game_id: Mapped[int] = mapped_column(ForeignKey("player_games.id", ondelete="CASCADE"))
+    # The play: its last kill and how many, and the part of the game shown (in-game s).
+    t: Mapped[float]
+    kills: Mapped[int]
+    start_s: Mapped[float]
+    end_s: Mapped[float]
+    # Picked for the publish time slot_at, which it keeps until it's uploaded with it;
+    # null once given up.
+    picked_at: Mapped[datetime]
+    slot_at: Mapped[datetime | None]
+    status: Mapped[ShortStatus] = mapped_column(_enum(ShortStatus))
+    path: Mapped[str | None] = mapped_column(String(300))  # relative to the data directory
+    title: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(Text)
+    # Where the webcam, its face, the HUD and the score panel are on the screen (1080p):
+    # {"cam": [x, y, w, h], "face": [...], "hud": [...] or null, "score": ..., "share": 0.9}
+    layout: Mapped[dict[str, Any] | None]
+    transcript: Mapped[str | None] = mapped_column(Text)  # the captions' words
+    duration_s: Mapped[float | None]
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    make_s: Mapped[float | None]  # how long making it took
+    attempts: Mapped[int] = mapped_column(default=0)
+    error: Mapped[str | None] = mapped_column(String(300))
+    started_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]
+    review_status: Mapped[ReviewStatus] = mapped_column(
+        _enum(ReviewStatus), default=ReviewStatus.PENDING, server_default=ReviewStatus.PENDING
+    )
+    reviewed_at: Mapped[datetime | None]
+    # The file was deleted to save space (services/cleanup.py).
+    deleted_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+    player_game: Mapped[PlayerGame] = relationship(back_populates="shorts")
+    youtube: Mapped["YouTubeVideo | None"] = relationship(back_populates="short")
+
+    __table_args__ = (UniqueConstraint("player_game_id", "t"), Index(None, "slot_at"))
+
+
 class YouTubeAccount(Base):
     """The YouTube channel the panel uploads to, and the access Google gave for it."""
 
@@ -397,6 +453,10 @@ class YouTubeVideo(Base):
     # Kept when the render is deleted: the video stays on YouTube.
     render_id: Mapped[int | None] = mapped_column(
         ForeignKey("renders.id", ondelete="SET NULL"), unique=True
+    )
+    # ...or the Short it is (one of the two).
+    short_id: Mapped[int | None] = mapped_column(
+        ForeignKey("shorts.id", ondelete="SET NULL"), unique=True
     )
     channel_id: Mapped[str] = mapped_column(String(32))
     video_id: Mapped[str | None] = mapped_column(String(16), unique=True)  # YouTube's id
@@ -445,6 +505,7 @@ class YouTubeVideo(Base):
     stats_at: Mapped[datetime | None]
 
     render: Mapped[Render | None] = relationship(back_populates="youtube")
+    short: Mapped[Short | None] = relationship(back_populates="youtube")
     days: Mapped[list["YouTubeVideoDay"]] = relationship(
         back_populates="video", order_by="YouTubeVideoDay.day", passive_deletes=True
     )

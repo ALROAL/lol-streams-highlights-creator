@@ -27,7 +27,7 @@ from highlights.models import (
     Streamer,
     Vod,
 )
-from highlights.services.sync import worth_a_video
+from highlights.services.sync import worth_a_short, worth_a_video
 from highlights.twitch import TwitchClient, TwitchError, TwitchVideo
 from highlights.video.frames import ClockReader, FrameError
 
@@ -231,13 +231,15 @@ def _due(g: PlayerGame, now: datetime) -> bool:
 
 
 def games_to_check(games: list[PlayerGame], settings: Settings) -> list[PlayerGame]:
-    """Games on stream worth checking: video candidates, and a few per candidate account."""
+    """Games on stream worth checking: video candidates, games with a play for a Short,
+    and a few per candidate account."""
     now = datetime.now(UTC)
     unchecked = [g for g in games if _due(g, now)]
     chosen = [
         g
         for g in unchecked
-        if g.account.status == AccountStatus.CONFIRMED and worth_a_video(g, settings)
+        if g.account.status == AccountStatus.CONFIRMED
+        and (worth_a_video(g, settings) or worth_a_short(g))
     ]
     per_candidate: dict[int, int] = {}
     for g in reversed(unchecked):  # newest first

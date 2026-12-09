@@ -26,6 +26,7 @@ GROUPS = [
     "Downloads",
     "Rendering",
     "YouTube",
+    "Shorts",
     "Automation",
     "Storage",
     "Panel",
@@ -36,8 +37,10 @@ PIPELINE_STEPS = [
     "sync",
     "discover",
     "pick",
+    "shorts pick",
     "download",
     "render",
+    "shorts make",
     "youtube upload",
     "youtube stats",
     "cleanup",
@@ -383,6 +386,25 @@ class Settings(BaseSettings):
         "missing.",
     )
 
+    shorts_times_weekdays: str = _field(
+        "10:30, 13:30, 16:30, 19:30, 22:30",
+        "Shorts",
+        "When Shorts go public from Monday to Friday, one each (brackets: extra, as for the "
+        "videos). Shorts are a game's best play: a triple kill or more, or a double kill in "
+        "the first 9 minutes, from any recent game on stream. The shorts pick step fills the "
+        "free times of the next 12 hours; they use the YouTube time zone and holidays.",
+    )
+    shorts_times_weekends: str = _field(
+        "10:00, 12:00, 15:30, 18:30, 21:30",
+        "Shorts",
+        "When Shorts go public on Saturday and Sunday.",
+    )
+    shorts_times_holidays: str = _field(
+        "10:30, 13:30, 16:00, 18:00, 20:00",
+        "Shorts",
+        "When Shorts go public on the holidays of the YouTube settings.",
+    )
+
     schedule_hours: float = _field(
         2,
         "Automation",
@@ -390,10 +412,21 @@ class Settings(BaseSettings):
         ge=0,
     )
     schedule_steps: list[str] = _field(
-        ["sync", "pick", "download", "render", "youtube upload", "youtube stats", "cleanup"],
+        [
+            "sync",
+            "pick",
+            "shorts pick",
+            "download",
+            "render",
+            "shorts make",
+            "youtube upload",
+            "youtube stats",
+            "cleanup",
+        ],
         "Automation",
         "What a scheduled run does, in this order. pick chooses the games for the next "
-        "publish times; download and render only make the picked ones.",
+        "publish times; download and render only make the picked ones. shorts pick and "
+        "shorts make do the same for the Shorts; youtube upload sends both.",
         extra={"choices": PIPELINE_STEPS},
     )
     review_videos: bool = _field(
@@ -423,7 +456,14 @@ class Settings(BaseSettings):
                 raise ValueError(f"{', '.join(map(repr, wrong))} isn't one of {', '.join(choices)}")
         return value
 
-    @field_validator("youtube_times_weekdays", "youtube_times_weekends", "youtube_times_holidays")
+    @field_validator(
+        "youtube_times_weekdays",
+        "youtube_times_weekends",
+        "youtube_times_holidays",
+        "shorts_times_weekdays",
+        "shorts_times_weekends",
+        "shorts_times_holidays",
+    )
     @classmethod
     def _times(cls, value: str) -> str:
         return format_slots(parse_slots(value))

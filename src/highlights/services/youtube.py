@@ -8,6 +8,9 @@ videos wait for a weekend. Private until then, then YouTube makes it public. The
 sends it in resumable chunks, so a job that stops leaves the next one to carry on, then
 sets the thumbnail and adds the video to the streamer's playlist.
 
+Shorts (services/shorts.py) go the same way at their own times (the Shorts settings),
+without a thumbnail or a playlist: YouTube shows a frame of them.
+
 Statistics (the youtube stats job):
 - the Data API: live views, likes and comments, and the video's state (processed,
   scheduled, public, rejected...);
@@ -22,6 +25,7 @@ import time as clock
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -40,6 +44,8 @@ from highlights.models import (
     RenderStatus,
     ReviewStatus,
     RiotAccount,
+    Short,
+    ShortStatus,
     UploadStatus,
     YouTubeAccount,
     YouTubeVideo,
@@ -195,6 +201,16 @@ class Schedule:
             ZoneInfo(settings.youtube_timezone),
         )
 
+    @classmethod
+    def for_shorts(cls, settings: Settings) -> "Schedule":
+        return cls(
+            parse_slots(settings.shorts_times_weekdays),
+            parse_slots(settings.shorts_times_weekends),
+            parse_slots(settings.shorts_times_holidays),
+            parse_holidays(settings.youtube_holidays),
+            ZoneInfo(settings.youtube_timezone),
+        )
+
     def kind(self, day: date) -> str:
         if day in self.holiday_days:
             return "holiday"
@@ -285,11 +301,12 @@ def taken_slots(
     include_picks: bool = True,
 ) -> set[datetime]:
     """Publish times in use: those of scheduled uploads, and those kept by picked games
-    (see services/picking.py) unless `include_picks` is off."""
+    (see services/picking.py) unless `include_picks` is off. Shorts have their own."""
     query = select(YouTubeVideo.publish_at).where(
         YouTubeVideo.publish_at >= now(),
         YouTubeVideo.status != UploadStatus.FAILED,
         YouTubeVideo.privacy == "private",
+        YouTubeVideo.short_id.is_(None),
     )
     if but is not None and but.id is not None:
         query = query.where(YouTubeVideo.id != but.id)
@@ -321,6 +338,42 @@ def plan_privacy(
         if at is not None:
             return "private", at
     return "private", next_slot(taken, after, schedule)
+
+
+def short_slots_taken(
+    session: Session,
+    but: YouTubeVideo | None = None,
+    but_short: Short | None = None,
+    include_picks: bool = True,
+) -> set[datetime]:
+    """The Shorts' publish times in use: of scheduled Shorts, and kept by picked ones."""
+    query = select(YouTubeVideo.publish_at).where(
+        YouTubeVideo.publish_at >= now(),
+        YouTubeVideo.status != UploadStatus.FAILED,
+        YouTubeVideo.privacy == "private",
+        YouTubeVideo.short_id.is_not(None),
+    )
+    if but is not None and but.id is not None:
+        query = query.where(YouTubeVideo.id != but.id)
+    taken = {t for t in session.scalars(query) if t is not None}
+    if include_picks:
+        picks = select(Short.slot_at).where(Short.slot_at >= now())
+        if but_short is not None and but_short.id is not None:
+            picks = picks.where(Short.id != but_short.id)
+        taken |= set(session.scalars(picks))
+    return taken
+
+
+def plan_short_privacy(
+    session: Session, settings: Settings, s: Short, video: YouTubeVideo | None = None
+) -> tuple[str, datetime | None]:
+    """As plan_privacy, for a Short: the time it was picked for, else the next free one."""
+    if settings.youtube_privacy != "scheduled":
+        return settings.youtube_privacy, None
+    taken = short_slots_taken(session, video, s)
+    if s.slot_at is not None and s.slot_at >= now() + MIN_LEAD and s.slot_at not in taken:
+        return "private", s.slot_at
+    return "private", next_slot(taken, now() + SLOT_LEAD, Schedule.for_shorts(settings))
 
 
 def keep_slot(render: Render, v: YouTubeVideo) -> None:
@@ -365,6 +418,61 @@ def queue_upload(
     return v
 
 
+def queue_short(
+    session: Session, s: Short, settings: Settings, account: YouTubeAccount
+) -> YouTubeVideo:
+    """Queue an approved Short (as queue_upload)."""
+    if s.status != ShortStatus.DONE or s.review_status != ReviewStatus.APPROVED:
+        raise UploadProblem("Only approved Shorts are uploaded")
+    v = s.youtube
+    if v is not None:
+        if v.status == UploadStatus.FAILED:
+            v.status = UploadStatus.QUEUED
+            v.error = None
+        return v
+    privacy, publish_at = plan_short_privacy(session, settings, s)
+    v = YouTubeVideo(
+        short=s,
+        channel_id=account.channel_id,
+        status=UploadStatus.QUEUED,
+        privacy=privacy,
+        publish_at=publish_at,
+        title=s.title,
+        description=s.description,
+        tags=[],
+        sent_bytes=0,
+        attempts=0,
+    )
+    session.add(v)
+    if publish_at is not None:
+        s.slot_at = publish_at
+    session.flush()
+    return v
+
+
+def approved_shorts_not_uploaded(session: Session) -> list[Short]:
+    return list(
+        session.scalars(
+            select(Short)
+            .outerjoin(YouTubeVideo, YouTubeVideo.short_id == Short.id)
+            .where(
+                Short.status == ShortStatus.DONE,
+                Short.review_status == ReviewStatus.APPROVED,
+                Short.deleted_at.is_(None),
+                YouTubeVideo.id.is_(None),
+            )
+            .order_by(Short.slot_at.asc().nulls_last(), Short.id)
+        )
+    )
+
+
+def queue_approved_shorts(
+    session: Session, settings: Settings, account: YouTubeAccount
+) -> list[YouTubeVideo]:
+    ready = approved_shorts_not_uploaded(session)
+    return [queue_short(session, s, settings, account) for s in ready]
+
+
 def approved_not_uploaded(session: Session, match: str | None = None) -> list[Render]:
     query = (
         select(Render)
@@ -399,7 +507,11 @@ def to_upload(session: Session, match: str | None = None) -> list[YouTubeVideo]:
             selectinload(YouTubeVideo.render)
             .selectinload(Render.player_game)
             .selectinload(PlayerGame.account)
-            .selectinload(RiotAccount.streamer)
+            .selectinload(RiotAccount.streamer),
+            selectinload(YouTubeVideo.short)
+            .selectinload(Short.player_game)
+            .selectinload(PlayerGame.account)
+            .selectinload(RiotAccount.streamer),
         )
         .order_by(
             (YouTubeVideo.status == UploadStatus.UPLOADING).desc(),
@@ -547,6 +659,35 @@ def _prepare(
     v.session_url = client.start_upload(upload_metadata(v, r.player_game.match.started_at), size)
 
 
+def _prepare_short(
+    session: Session,
+    client: YouTubeClient,
+    account: YouTubeAccount,
+    v: YouTubeVideo,
+    settings: Settings,
+    dd: DataDragon,
+    size: int,
+) -> None:
+    """As _prepare, for a Short: the description links the game's video if it's public by
+    the Short's publish time."""
+    from highlights.services.shorts import upload_text
+
+    s = v.short
+    assert s is not None
+    if settings.youtube_privacy != "scheduled":
+        v.privacy, v.publish_at = settings.youtube_privacy, None
+    elif v.publish_at is None or v.publish_at < now() + MIN_LEAD:
+        v.privacy, v.publish_at = plan_short_privacy(session, settings, s, v)
+        s.slot_at = v.publish_at
+    title, description, tags = upload_text(session, s, account, dd, v.publish_at)
+    _check_text(title, description)
+    s.description = description
+    v.title, v.description, v.tags = title, description, tags
+    v.size_bytes, v.sent_bytes = size, 0
+    v.session_url = None
+    v.session_url = client.start_upload(upload_metadata(v, s.player_game.match.started_at), size)
+
+
 def upload_one(
     session: Session,
     client: YouTubeClient,
@@ -555,8 +696,23 @@ def upload_one(
     settings: Settings,
     dd: DataDragon,
 ) -> None:
-    """Send one queued video (resuming an interrupted upload), then its thumbnail and
-    playlist. Raises on failure; the caller records it."""
+    """Send one queued video or Short (resuming an interrupted upload), then a video's
+    thumbnail and playlist. Raises on failure; the caller records it."""
+    if v.short is not None:
+        s = v.short
+        if s.status != ShortStatus.DONE or s.deleted_at is not None or not s.path:
+            raise UploadProblem("The Short was deleted, or making it again failed")
+        if s.review_status != ReviewStatus.APPROVED:
+            raise UploadProblem("The Short isn't approved any more")
+        path = settings.data_dir / s.path
+        if not path.exists():
+            raise UploadProblem(f"The Short's file is missing: {s.path}")
+        _send(
+            session, client, v, path, s.title or s.player_game.match_id,
+            lambda size: _prepare_short(session, client, account, v, settings, dd, size),
+        )  # fmt: skip
+        return
+
     r = v.render
     if r is None or r.status != RenderStatus.DONE:
         raise UploadProblem("The video was deleted, or rendering it again failed")
@@ -565,9 +721,33 @@ def upload_one(
     path = settings.data_dir / r.path
     if not path.exists():
         raise UploadProblem(f"The video file is missing: {r.path}")
-    size = path.stat().st_size
+    _send(
+        session, client, v, path, r.title or r.player_game.match_id,
+        lambda size: _prepare(session, client, v, settings, dd, size),
+    )  # fmt: skip
     label = r.title or r.player_game.match_id
+    send_thumbnail(client, v, settings)
+    if settings.youtube_playlists:
+        try:
+            add_to_playlist(client, account, v)
+        except YouTubeAuthError:
+            raise
+        except YouTubeError as exc:
+            log.warning("Couldn't add %s to its playlist: %s", label, exc)
+    session.commit()
 
+
+def _send(
+    session: Session,
+    client: YouTubeClient,
+    v: YouTubeVideo,
+    path: Path,
+    label: str,
+    prepare: Callable[[int], None],
+) -> None:
+    """Send the file in resumable chunks: `prepare(size)` fixes the text and publish time
+    and opens the upload session (again if the file changed or the session expired)."""
+    size = path.stat().st_size
     v.status = UploadStatus.UPLOADING
     v.attempts += 1
     v.started_at = now()
@@ -584,7 +764,7 @@ def upload_one(
 
     for attempt in range(2):
         if not v.session_url or v.size_bytes != size:  # new, or the file was remade
-            _prepare(session, client, v, settings, dd, size)
+            prepare(size)
         else:
             log.info("Resuming the upload of %s", label)
         session.commit()
@@ -608,16 +788,6 @@ def upload_one(
     v.yt_status = status.get("uploadStatus")
     session.commit()
     log.info("Uploaded %s: %s", label, v.url)
-
-    send_thumbnail(client, v, settings)
-    if settings.youtube_playlists:
-        try:
-            add_to_playlist(client, account, v)
-        except YouTubeAuthError:
-            raise
-        except YouTubeError as exc:
-            log.warning("Couldn't add %s to its playlist: %s", label, exc)
-    session.commit()
 
 
 def explain(exc: Exception) -> str:

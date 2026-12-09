@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Shorts</h1>
+    <div class="sub">A game's best play, with the streamer's webcam on top: triple kills or more, and double kills in the first 9 minutes. They go out at their own times ({{ schedule }}).</div>
+  </div>
+</div>
+
+<div class="filters">
+  <div class="tabs">
+    {% for key, label in tabs.items() %}
+      <a href="{{ query(request, tab=key, page=None) }}" class="{{ 'active' if tab == key }}">{{ label }}</a>
+    {% endfor %}
+  </div>
+</div>
+
+{% if shorts %}
+<div class="short-grid">
+  {% for s in shorts %}
+    {% set g = s.player_game %}
+    {% set v = s.youtube %}
+    {% set st = state[s.id] %}
+    <div class="short-card">
+      {% if s.status == "done" and s.path and not s.deleted_at %}
+        <video src="{{ s.path | media(True) }}" controls preload="metadata"></video>
+      {% else %}
+        <div class="noplayer">
+          {% if s.status == "picked" %}not made yet
+          {% elif s.status == "running" %}being made
+          {% elif s.status == "failed" %}not made
+          {% elif s.deleted_at %}file deleted to save space
+          {% endif %}
+        </div>
+      {% endif %}
+      <div class="body">
+        <div class="title">{{ s.title or (g.account.streamer.display_name ~ "'s " ~ play_name(s.kills) ~ " on " ~ champion_name(g.champion)) }}</div>
+        <div class="meta">
+          <span>{{ g.match_id }} at {{ s.t | hms }}{% if s.duration_s %} · {{ s.duration_s | hms }}{% endif %}</span>
+        </div>
+        <div class="meta">
+          <span>
+            {% if v and v.publish_at %}public {{ m.time(v.publish_at) }}
+            {% elif s.slot_at %}for {{ m.time(s.slot_at) }}
+            {% else %}no publish time{% endif %}
+          </span>
+          {% if v and v.video_id %}<a class="badge b-green" href="{{ v.url }}" target="_blank" rel="noopener">on YouTube</a>
+          {% elif v %}{{ m.badge(v.status) }}
+          {% elif st not in ("waiting", "made") %}<span class="badge b-red" title="{{ st }}">given up</span>
+          {% elif s.status == "done" %}{{ m.badge(s.review_status) }}
+          {% else %}{{ m.badge(s.status) }}{% endif %}
+        </div>
+        {% if s.error %}<div class="small err-text">{{ s.error }}</div>
+        {% elif st not in ("waiting", "made") %}<div class="small dim">{{ st }}</div>{% endif %}
+        {% if v and v.error %}<div class="small err-text">{{ v.error }}</div>{% endif %}
+        {% if s.transcript %}<div class="small dim" title="Captions">“{{ s.transcript | truncate(120) }}”</div>{% endif %}
+        <div class="actions">
+          {% if s.status == "done" and not (v and v.video_id) %}
+            {% if s.review_status != "approved" %}
+              <form method="post" action="/shorts/{{ s.id }}/review"><input type="hidden" name="status" value="approved"><button class="btn btn-sm btn-ok">Approve</button></form>
+            {% endif %}
+            {% if s.review_status != "rejected" %}
+              <form method="post" action="/shorts/{{ s.id }}/review"><input type="hidden" name="status" value="rejected"><button class="btn btn-sm btn-danger">Reject</button></form>
+            {% endif %}
+          {% endif %}
+          {% if not (v and v.video_id) and s.status != "running" %}
+            <form method="post" action="/shorts/{{ s.id }}/remake"><button class="btn btn-sm">Make again</button></form>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  {% endfor %}
+</div>
+{{ m.pager(request, page, pages, total) }}
+{% else %}
+<div class="card empty">
+  No Shorts here.
+  {% if tab == "upcoming" %}The <b>shorts pick</b> step of the schedule picks the plays for the next 12 hours (<a href="/jobs">Jobs</a>).{% endif %}
+</div>
+{% endif %}
+{% endblock %}

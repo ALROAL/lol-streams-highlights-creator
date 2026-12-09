@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from highlights.config import Settings
 from highlights.models import AccountStatus, Match, PlayerGame, RiotAccount
-from highlights.moments import extract_moments, participant_id
+from highlights.moments import Moment, extract_moments, participant_id, short_plays
 from highlights.regions import platform_for_match_id
 from highlights.riot import RiotClient
 from highlights.scoring import game_score, skip_reason
@@ -65,6 +65,7 @@ def player_game_from_details(
         deaths=p["deaths"],
         assists=p["assists"],
         score=game_score(p),
+        largest_multi_kill=p.get("largestMultiKill"),
         skip_reason=skip_reason(
             match.details,
             p,
@@ -105,13 +106,28 @@ def worth_a_video(pg: PlayerGame, settings: Settings) -> bool:
     return pg.skip_reason is None and pg.score >= settings.min_score
 
 
+def may_have_a_short(pg: PlayerGame) -> bool:
+    """A multi-kill: the timeline tells when, so whether it makes a Short."""
+    return (pg.largest_multi_kill or 0) >= 2 and pg.skip_reason != "remake"
+
+
+def worth_a_short(pg: PlayerGame) -> bool:
+    """A play for a Short (see moments.short_plays), once the moments are known."""
+    return (
+        may_have_a_short(pg)
+        and pg.moments is not None
+        and bool(short_plays([Moment.from_dict(m) for m in pg.moments], pg.match.duration_s))
+    )
+
+
 def wants_moments(pg: PlayerGame, settings: Settings) -> bool:
-    return pg.moments is None and worth_a_video(pg, settings)
+    return pg.moments is None and (worth_a_video(pg, settings) or may_have_a_short(pg))
 
 
 def fetch_moments(client: RiotClient, pg: PlayerGame) -> None:
     """The player's highlight moments, from the match timeline (fetched once per match).
-    Sync only does this for games worth a video; a game picked by hand gets it here.
+    Sync does this for games worth a video and games with a multi-kill (for a Short); a
+    game picked by hand gets it here.
     Raises KeyError/LookupError if the player can't be found in the timeline."""
     match = pg.match
     if match.timeline is None:

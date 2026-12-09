@@ -218,10 +218,11 @@
           <div class="yt-video">
             {% if r and r.thumbnail_path %}<img src="{{ r.thumbnail_path | media(True) }}" alt="" loading="lazy">{% endif %}
             <div>
-              {% if r %}<a href="/videos/{{ r.id }}">{{ v.title }}</a>{% else %}{{ v.title }}{% endif %}
+              {% if r %}<a href="/videos/{{ r.id }}">{{ v.title }}</a>{% elif v.short %}<a href="/shorts?tab=youtube">{{ v.title }}</a>{% else %}{{ v.title }}{% endif %}
               <div class="dim small">
+                {% if v.short_id %}<span class="badge">Short</span> {% endif %}
                 {% if v.published_at %}{{ m.time(v.published_at, "date") }}{% else %}uploaded {{ m.time(v.uploaded_at, "date") }}{% endif %}
-                {% if r %} · {{ r.duration_s | hms }}{% endif %}
+                {% if r %} · {{ r.duration_s | hms }}{% elif v.short %} · {{ v.short.duration_s | hms }}{% endif %}
                 · <a href="{{ v.url }}" target="_blank" rel="noopener">watch</a> · <a href="{{ v.studio_url }}" target="_blank" rel="noopener">Studio</a>
               </div>
             </div>

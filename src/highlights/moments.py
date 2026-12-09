@@ -140,3 +140,51 @@ def to_intervals(
 
 def total_duration(intervals: list[tuple[float, float]]) -> float:
     return sum(end - start for start, end in intervals)
+
+
+# -- plays for YouTube Shorts ----------------------------------------------------------
+
+SHORT_KILLS = 3  # a triple kill or more makes a Short at any time...
+EARLY_DOUBLE_S = 9 * 60  # ...a double kill in the first 9 minutes
+END_MARGIN_S = 60.0  # plays in the game's last minute would show who won
+SHORT_BEFORE_S = 12.0  # shown before the first kill of the streak (the engage)
+SHORT_AFTER_S = 5.0  # and after the last
+SHORT_MIN_S = 20.0
+SHORT_MAX_S = 45.0
+STREAK_S = 31.0  # Riot counts a multi-kill's kills within 10 s (30 s for a penta)
+
+
+@dataclass(frozen=True)
+class Play:
+    """A multi-kill worth a Short, and the part of the game the Short shows (in-game s)."""
+
+    t: float  # the last kill
+    kills: int
+    start: float
+    end: float
+
+
+def short_plays(moments: list[Moment], duration_s: float | None = None) -> list[Play]:
+    """Multi-kills worth a Short, in game order. Riot reports each step of a streak (the
+    double, then the triple): only the streak's biggest counts."""
+    end_t = next((m.t for m in moments if m.kind == "GAME_END"), duration_s)
+    kills = sorted(m.t for m in moments if m.kind == "KILL")
+    multis = [
+        (m.t, int(m.detail))
+        for m in moments
+        if m.kind == "MULTI_KILL" and (m.detail or "").isdigit() and int(m.detail) >= 2
+    ]
+    plays = []
+    for t, n in multis:
+        if any(n2 > n and 0 < t2 - t <= STREAK_S for t2, n2 in multis):
+            continue  # the streak went on
+        if n < SHORT_KILLS and t >= EARLY_DOUBLE_S:
+            continue
+        if end_t is not None and end_t - t < END_MARGIN_S:
+            continue
+        streak = [k for k in kills if k <= t + 0.5][-n:]
+        end = t + SHORT_AFTER_S
+        start = (streak[0] if streak else t) - SHORT_BEFORE_S
+        start = min(max(start, end - SHORT_MAX_S), end - SHORT_MIN_S)
+        plays.append(Play(t, n, round(max(start, 0.0), 1), round(end, 1)))
+    return plays

@@ -23,6 +23,7 @@ NAV = [
     ("/", "Dashboard"),
     ("/jobs", "Jobs"),
     ("/videos", "Videos"),
+    ("/shorts", "Shorts"),
     ("/games", "Games"),
     ("/broadcasts", "Broadcasts"),
     ("/unknown", "Unknown games"),

@@ -30,6 +30,7 @@ from highlights.models import (
     Render,
     RenderStatus,
     RiotAccount,
+    Short,
     Streamer,
     UnknownGame,
     UnknownStatus,
@@ -88,8 +89,13 @@ youtube_app = typer.Typer(
     no_args_is_help=True,
     help="The YouTube channel: uploads and statistics. Connect it in the panel (YouTube).",
 )
+shorts_app = typer.Typer(
+    no_args_is_help=True,
+    help="YouTube Shorts of the games' best plays, at their own publish times.",
+)
 app.add_typer(streamer_app, name="streamer")
 app.add_typer(youtube_app, name="youtube")
+app.add_typer(shorts_app, name="shorts")
 app.add_typer(account_app, name="account")
 app.add_typer(unknown_app, name="unknown")
 app.add_typer(db_app, name="db")
@@ -856,6 +862,8 @@ def youtube_upload(
         with client:
             try:
                 new = yt.queue_approved(session, settings, account, match)
+                if not match:
+                    new += yt.queue_approved_shorts(session, settings, account)
             except yt.UploadProblem as exc:
                 fail(str(exc))
             session.commit()
@@ -993,6 +1001,148 @@ def youtube_stats(
         )
         for note in report.notes:
             console.print(f"  {note}")
+
+
+# -- shorts ---------------------------------------------------------------------------
+
+
+def short_label(s: Short) -> str:
+    from highlights.services.shorts import play_name
+
+    pg = s.player_game
+    return (
+        f"{pg.account.streamer.display_name}'s {play_name(s.kills)} on {pg.champion} "
+        f"({pg.match_id} at {hms(s.t)})"
+    )
+
+
+@shorts_app.command("pick")
+def shorts_pick(
+    dry_run: Annotated[bool, typer.Option(help="Only show what would be picked")] = False,
+) -> None:
+    """Pick the plays to make into Shorts for the free Shorts times of the next hours."""
+    from highlights.services.shorts import HORIZON, apply_short_picks, plan_short_picks
+
+    settings = get_settings()
+    with session_scope() as session:
+        at = yt.now()
+        report = plan_short_picks(session, settings, at)
+        tz = yt.Schedule.for_shorts(settings).tz
+        for s, why in report.dropped:
+            console.print(f"[yellow]Given up: {short_label(s)}: {why}[/yellow]")
+        for s, t in report.replanned:
+            console.print(f"Late, moved to {t.astimezone(tz):%a %b %d %H:%M}: {short_label(s)}")
+        extra = (
+            f" and {report.free_extra} extra"
+            + ("" if report.extras_used else " (left empty: not enough plays)")
+            if report.free_extra
+            else ""
+        )
+        console.print(
+            f"Free Shorts times in the next {HORIZON.total_seconds() / 3600:.0f} hours: "
+            f"{report.free_regular}{extra}. Plays to pick from: {report.candidates}."
+        )
+        if not report.picks:
+            console.print("Nothing to pick.")
+        for p in report.picks:
+            console.print(f"  {p.describe(tz)}  [dim]{p.game.match_id}[/dim]")
+        if dry_run:
+            session.rollback()
+            return
+        apply_short_picks(session, report, at)
+        session.commit()
+
+
+@shorts_app.command("make")
+def shorts_make(
+    limit: Annotated[int | None, typer.Option("--max", help="At most this many Shorts")] = None,
+    short_id: Annotated[
+        int | None, typer.Option("--id", help="Only this Short (makes it again)")
+    ] = None,
+    dry_run: Annotated[bool, typer.Option(help="Only list what would be made")] = False,
+) -> None:
+    """Make the picked Shorts, the soonest to be published first.
+
+    Each one: download the play from the broadcast, find the webcam, render it with
+    captions."""
+    from highlights.services.shorts import LAYOUT_HEIGHT, make_short, shorts_to_make
+
+    settings = get_settings()
+    with (
+        session_scope() as session,
+        DataDragon(settings.data_dir / "ddragon") as dd,
+        BroadcastReader(settings.vod_max_height) as reader,
+        BroadcastReader(LAYOUT_HEIGHT) as layout_reader,
+    ):
+        if short_id is not None:
+            one = session.get(Short, short_id)
+            if one is None:
+                fail(f"No Short {short_id}.")
+            todo = [one]
+        else:
+            todo = shorts_to_make(session, limit)
+        if not todo:
+            console.print("Nothing to make.")
+            return
+        tz = yt.Schedule.for_shorts(settings).tz
+        console.print(f"{len(todo)} Short(s) to make:")
+        for s in todo:
+            when = f"{s.slot_at.astimezone(tz):%a %b %d %H:%M}" if s.slot_at else "no time"
+            console.print(f"  {when}  {short_label(s)}")
+        if dry_run:
+            return
+        for n, s in enumerate(todo, start=1):
+            label = f"{short_label(s)} ({n}/{len(todo)})"
+
+            def on_step(what: str, label=label) -> None:
+                job_progress.report(f"{what}: {label}", 0, None)
+                console.print(f"  [dim]{what}...[/dim]")
+
+            console.print(label)
+            make_short(session, s, settings, dd, reader, layout_reader, on_step)
+            if s.error:
+                console.print(f"[yellow]✗ {s.error}[/yellow]")
+                continue
+            console.print(
+                f"[green]✓[/green] {s.title}\n    → {s.path}: {hms(s.duration_s)}, "
+                f"{size(s.size_bytes)}, made in {hms(s.make_s)}"
+            )
+
+
+@shorts_app.command("list")
+def shorts_list(
+    days: Annotated[int, typer.Option(help="Picked in the last this many days")] = 3,
+) -> None:
+    """The Shorts picked lately: their publish time and what became of them."""
+    from highlights.services.shorts import short_state
+
+    settings = get_settings()
+    with session_scope() as session:
+        at = yt.now()
+        tz = yt.Schedule.for_shorts(settings).tz
+        shorts = list(
+            session.scalars(
+                select(Short)
+                .where(Short.picked_at >= at - timedelta(days=days))
+                .options(selectinload(Short.youtube))
+                .order_by(Short.slot_at.asc().nulls_last(), Short.id)
+            )
+        )
+        if not shorts:
+            console.print("No Shorts picked lately.")
+            return
+        table = Table("id", "publish", "play", "made", "state", "YouTube")
+        for s in shorts:
+            v = s.youtube
+            table.add_row(
+                str(s.id),
+                f"{s.slot_at.astimezone(tz):%a %b %d %H:%M}" if s.slot_at else "—",
+                short_label(s),
+                s.status if s.status != "done" else hms(s.duration_s or 0),
+                short_state(s, at),
+                (v.url or v.status) if v else "",
+            )
+        console.print(table)
 
 
 @app.command("discover")
