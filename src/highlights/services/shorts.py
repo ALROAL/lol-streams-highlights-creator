@@ -52,7 +52,13 @@ from highlights.models import (
 from highlights.moments import Moment, Play, short_plays
 from highlights.services import youtube as yt
 from highlights.services.downloads import DownloadError, check_disk
-from highlights.services.render import MULTI_KILLS, GameFacts, game_facts, zero_near
+from highlights.services.render import (
+    MULTI_KILLS,
+    GameFacts,
+    channel_logo,
+    game_facts,
+    zero_near,
+)
 from highlights.video.cards import CardError, Fonts
 from highlights.video.facecam import Box, Facecam, facecam_in
 from highlights.video.frames import BroadcastReader, FrameError
@@ -534,7 +540,7 @@ def make_short(
                 clip, at0 + s.start_s, length, cam.box, cam.face, facts.streamer,
                 Fonts.in_assets(settings.assets_dir), models_dir(settings), part, work,
                 hud=cam.hud, score=cam.score, preset=settings.render_preset,
-                crf=settings.render_crf,
+                crf=settings.render_crf, logo=channel_logo(settings),
             )  # fmt: skip
             out.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(part, out)

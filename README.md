@@ -58,8 +58,9 @@ cleanup** (Settings → Automation):
 
 A Short is one play, 1080x1920: the streamer's webcam on top, then the game's score
 panel and what the streamer says as captions (the word being said lit up) on a blurred
-band, then the game following their champion (70% of the screen's width, so the whole
-fight is in it) and the game's HUD (abilities and all).
+band just tall enough for them, then the game following their champion (70% of the
+screen's width, so the whole fight is in it), the game's HUD (abilities and all), and
+the channel's picture and name on a band like the first, with the rest of the height.
 
 - **Which plays:** a triple kill or more at any time, or a double kill in the first 9
   minutes, from any game of the last 48 hours checked on stream, not only the games that

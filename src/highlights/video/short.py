@@ -6,13 +6,15 @@ streamer's words as captions, one phrase at a time with the word being said lit 
     |  [NAME]   |
     +===========+ 640  neon line
     |  [SCORE]  |      the game's score panel (kills, K/D/A, CS, clock), blown up, and
-    |  CAPTION  |      the captions, on a blurred copy of the game (off the game itself)
+    |  CAPTION  |      the captions, on a band just tall enough (a blurred copy of the game)
     +-----------+
     |   game    |      70% of the screen's width, so the whole fight is in it, following
     |           |      the streamer's champion (found by its health bar, the only green
     +-----------+      one), never showing the webcam again; thin neon line
     |    HUD    |      the game's own, abilities and all, as it is at the bottom of
-    +-----------+ 1920 the screen (a strip as tall as its shape needs)
+    +-----------+      the screen (a strip as tall as its shape needs); thin neon line
+    | (o) BRAND |      the channel's picture and name, on a band like the one above,
+    +-----------+ 1920 with the rest of the height
 
 Captions come from faster-whisper (run on this computer), with a time for each word.
 """
@@ -26,7 +28,19 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
 
-from highlights.video.cards import GLASS, HOT, WHITE, Fonts, _font
+from highlights.video.cards import (
+    GLASS,
+    HOT,
+    MUTED,
+    SHIMMER,
+    VOID,
+    WHITE,
+    Fonts,
+    _font,
+    _put,
+    _round_icon,
+    _text,
+)
 from highlights.video.facecam import Box
 
 log = logging.getLogger(__name__)
@@ -60,13 +74,17 @@ EASE_S = 0.4  # ...before the view follows, taking about this long to catch up
 EDGE = 0.15  # the champion fits in a view if it stays this share of its width off the sides
 FITS = 0.9  # ...this share of the time
 CAPTION_Y = TOP_H + 64
-CAPTION_H = 100  # a caption's height
-BAND_PAD = 24  # room kept over and under the score panel and captions, in the band
+CAPTION_H = 80  # a caption's height (capitals, with their outline and shadow)
+BAND_PAD = 18  # room kept over and under the score panel and captions, in the band
+BRAND_MIN = 104  # the band with the channel's name at the bottom is at least this tall
+LOGO = 72  # the channel's picture in it
+CHANNEL = "SHIMMER ADDICT"
+TAGLINE = "THE BEST FROM LEAGUE OF LEGENDS STREAMS"
 SCORE_OUT_W = 672  # the game's score panel is shown this wide at most...
 SCORE_MAX_ZOOM = 1.92  # ...and blown up no more than this
 SCORE_ROUND = 0.3  # its corners' radius, as a share of its height
 SUPER = 4  # rounded shapes are drawn this many times bigger, then shrunk (smooth edges)
-CAPTION_GAP = 30  # captions sit this far under it
+CAPTION_GAP = 22  # captions sit this far under it
 FACE_AT = 0.42  # the face's middle sits this far down the webcam's part
 WHISPER_MODEL = "small"
 MAX_WORDS = 3  # per caption
@@ -499,19 +517,44 @@ def rounded_mask(w: int, h: int) -> Image.Image:
     return big.resize((w, h), Image.LANCZOS)
 
 
+def brand(fonts: Fonts, logo: Path | None) -> Image.Image:
+    """The channel's picture, name and tagline, side by side, as on the videos' title
+    card."""
+    dark = {"glow": VOID, "radius": 6, "strength": 1.4}  # readable on a bright blur
+    name, pad = _text(CHANNEL, _font(str(fonts.bold), 40), WHITE, spacing=5, **dark)
+    line, line_pad = _text(TAGLINE, _font(str(fonts.mono), 22), MUTED, spacing=2, **dark)
+    icon = _round_icon(logo, LOGO, SHIMMER, ring_width=3) if logo else None
+    ring = (icon.width - LOGO) // 2 if icon else 0
+    text_x = LOGO + 26 if icon else 0
+    w = text_x + max(name.width - 2 * pad, line.width - 2 * line_pad)
+    img = Image.new("RGBA", (w + 2 * ring, LOGO + 2 * ring), (0, 0, 0, 0))
+    if icon:
+        _put(img, icon, (0, 0))
+    _put(img, name, (ring + text_x - pad, ring + 4 - pad))
+    _put(img, line, (ring + text_x + 2 - line_pad, ring + 48 - line_pad))
+    return img
+
+
 def overlay(
-    streamer: str, fonts: Fonts, hud_at: int | None = None, score: Box | None = None
+    streamer: str,
+    fonts: Fonts,
+    hud_at: int | None = None,
+    score: Box | None = None,
+    brand_at: int | None = None,
+    logo: Path | None = None,
 ) -> Image.Image:
-    """What goes over the video: the neon line between the webcam and the game (and a
-    thinner one above the HUD's strip, which starts at `hud_at`), a frame around the
-    game's score panel (at `score`, the panel itself goes under it) and the streamer's
-    name on the webcam."""
+    """What goes over the video: the neon line between the webcam and the game (and
+    thinner ones above the HUD's strip, which starts at `hud_at`, and the band with the
+    channel's name, at `brand_at`), a frame around the game's score panel (at `score`,
+    the panel itself goes under it), the streamer's name on the webcam and the channel's
+    in its band."""
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     g = ImageDraw.Draw(glow)
     g.rectangle([0, TOP_H - 6, W, TOP_H + 6], fill=(*HOT, 200))
-    if hud_at is not None:
-        g.rectangle([0, hud_at - 3, W, hud_at + 3], fill=(*HOT, 140))
+    lines = [at for at in (hud_at, brand_at) if at is not None and at < H]
+    for at in lines:
+        g.rectangle([0, at - 3, W, at + 3], fill=(*HOT, 140))
     if score is not None:  # a shadow, so it stands off the game
         g.rounded_rectangle(
             [score.x - 8, score.y - 4, score.right + 8, score.bottom + 12],
@@ -522,8 +565,8 @@ def overlay(
     d = ImageDraw.Draw(img)
     d.rectangle([0, TOP_H - 3, W, TOP_H + 2], fill=(*HOT, 255))
     d.rectangle([0, TOP_H - 1, W, TOP_H], fill=(255, 220, 245, 255))
-    if hud_at is not None:
-        d.rectangle([0, hud_at - 1, W, hud_at], fill=(*HOT, 255))
+    for at in lines:
+        d.rectangle([0, at - 1, W, at], fill=(*HOT, 255))
     if score is not None:
         clear = Image.new("RGBA", (score.w, score.h), (0, 0, 0, 0))
         img.paste(clear, (score.x, score.y), rounded_mask(score.w, score.h))  # the panel
@@ -545,6 +588,9 @@ def overlay(
     d.rectangle([x0, y0, x0 + tw + 48, y1], fill=GLASS)
     d.rectangle([x0, y0, x0 + 6, y1], fill=(*HOT, 255))
     d.text((x0 + 26, y0 + 10), name, font=font, fill=(*WHITE, 255))
+    if brand_at is not None and brand_at < H:  # in the middle of its band
+        mark = brand(fonts, logo)
+        _put(img, mark, ((W - mark.width) // 2, brand_at + (H - brand_at - mark.height) // 2))
     return img
 
 
@@ -566,28 +612,35 @@ def render_short(
     score: Box | None = None,
     preset: str = "fast",
     crf: int = 20,
+    logo: Path | None = None,
 ) -> list[Word]:
     """Encode the Short. `hud` and `score` are the game's HUD and score panel on the
-    screen, if they were found. Returns the words used for the captions."""
+    screen, if they were found, `logo` the channel's picture. Returns the words used for
+    the captions."""
     words = transcribe(video, start, length, models)
     top = face_crop(cam, face)
     strip = hud_strip(hud, cam)
-    room = GAME_H - strip[1] if strip else GAME_H  # for the band and the game under it
+    # Under the webcam: the band with the score panel and captions, just tall enough, the
+    # game, the HUD and the band with the channel's name, with the rest of the height.
+    room = GAME_H - (strip[1] if strip else 0)  # for all but the HUD
     play_h = strip[0].y if strip else SRC_H
     # Under the score panel, and the line its height under it (some streamers' frames per
     # second and ping), so neither is in the game's part as well.
     play_top = score.bottom + score.h if score else 0
-    need = band_needs(score, bool(words))
-    game = game_view(cam, track_champion(video, start, length), room - need, play_h, play_top)
-    band = room - game.out_h
-    y = TOP_H + (band - need) // 2 + BAND_PAD  # the score panel and captions, in its middle
+    band = band_needs(score, bool(words))
+    game = game_view(
+        cam, track_champion(video, start, length), room - band - BRAND_MIN, play_h, play_top
+    )
+    low = room - band - game.out_h  # the band with the channel's name
+    y = TOP_H + BAND_PAD
     score_at = score_place(score, y)
     ass = work / "captions.ass"
     cap_y = score_at.bottom + CAPTION_GAP if score_at else y
     ass.write_text(captions_ass(words, "Chakra Petch", cap_y), encoding="utf-8")
 
     png = work / "overlay.png"
-    overlay(streamer, fonts, TOP_H + room if strip else None, score_at).save(png)
+    hud_at = TOP_H + band + game.out_h if strip else None
+    overlay(streamer, fonts, hud_at, score_at, H - low, logo).save(png)
     fade = 0.25
     parts = {  # each part of the Short: the screen's crop (x as an expression) and height
         "top": (top.w, top.h, str(top.x), top.y, TOP_H),
@@ -597,7 +650,12 @@ def render_short(
         s, s_h = strip
         parts["hud"] = (s.w, s.h, str(s.x), s.y, s_h)
     sources = [*parts, "score"] if score_at else list(parts)
-    stack = ["top", "band", "shown", *(["hud"] if strip else [])]
+    stack = ["top", "band", "shown", *(["hud"] if strip else []), "low"]
+
+    def blur(h: int) -> str:  # (boxblur's radius can't pass a quarter of the height)
+        return f"boxblur={max(1, min(24, h // 4 - 1))}:2,eq=brightness=-0.18:saturation=0.7"
+
+    top_rows, low_rows = min(band, game.out_h), min(low, game.out_h)
     graph = (
         # The boxes are in 1080p pixels: a broadcast in another size is made 1080p first.
         f"[0:v]scale={SRC_W}:{SRC_H},split={len(sources)}"
@@ -606,10 +664,12 @@ def render_short(
             f"[src_{p}]crop={w}:{h}:{x}:{y},scale={W}:{out_h}:flags=lanczos,setsar=1[{p}];"
             for p, (w, h, x, y, out_h) in parts.items()
         )
-        # The band: the top of the game shown, mirrored (so it carries on from the game's
-        # edge), stretched, blurred and darkened.
-        + f"[game]split[shown][mirror];[mirror]crop={W}:{min(band, game.out_h)}:0:0,vflip,"
-        f"scale={W}:{band},boxblur=24:2,eq=brightness=-0.18:saturation=0.7[band];"
+        # The bands: the top (and the bottom) of the game shown, mirrored (so they carry
+        # on from the game's edge), stretched, blurred and darkened.
+        + f"[game]split=3[shown][mirror_top][mirror_low];"
+        f"[mirror_top]crop={W}:{top_rows}:0:0,vflip,scale={W}:{band},{blur(band)}[band];"
+        f"[mirror_low]crop={W}:{low_rows}:0:{game.out_h - low_rows},vflip,"
+        f"scale={W}:{low},{blur(low)}[low];"
         + "".join(f"[{p}]" for p in stack)
         + f"vstack={len(stack)}[stack];"
     )
