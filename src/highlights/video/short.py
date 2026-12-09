@@ -5,11 +5,12 @@ streamer's words as captions, one phrase at a time with the word being said lit 
     |  webcam   |      the webcam's box, cropped around the face
     |  [NAME]   |
     +===========+ 640  neon line
-    |  [SCORE]  |      the game's score panel (kills, K/D/A, CS, clock), blown up
-    |  CAPTION  |
-    |   game    |      following the streamer's champion (found by its health bar, the
-    |           |      only green one), never showing the webcam again
-    +-----------+      thin neon line
+    |  [SCORE]  |      the game's score panel (kills, K/D/A, CS, clock), blown up, and
+    |  CAPTION  |      the captions, on a blurred copy of the game (off the game itself)
+    +-----------+
+    |   game    |      70% of the screen's width, so the whole fight is in it, following
+    |           |      the streamer's champion (found by its health bar, the only green
+    +-----------+      one), never showing the webcam again; thin neon line
     |    HUD    |      the game's own, abilities and all, as it is at the bottom of
     +-----------+ 1920 the screen (a strip as tall as its shape needs)
 
@@ -34,7 +35,9 @@ W, H = 1080, 1920
 TOP_H = 640  # the webcam's part
 GAME_H = H - TOP_H
 SRC_W, SRC_H = 1920, 1080
-MIN_GAME_H = 600  # the game is shown from at least this many of the screen's rows
+VIEW_W = 1344  # the game is shown this many of the screen's pixels wide (70%; less beside
+# a wide webcam), all the rows there are room for...
+MIN_GAME_H = 600  # ...and at least this many of them
 HUD_PAD = 8  # pixels of the screen shown around the HUD
 HUD_MAX_ZOOM = 1.8  # a small HUD is not blown up more than this (more of the screen instead)
 TRACK_FPS = 4  # the champion is looked for this many times a second
@@ -57,8 +60,9 @@ EASE_S = 0.4  # ...before the view follows, taking about this long to catch up
 EDGE = 0.15  # the champion fits in a view if it stays this share of its width off the sides
 FITS = 0.9  # ...this share of the time
 CAPTION_Y = TOP_H + 64
-SCORE_Y = TOP_H + 22  # the game's score panel sits this far down, in the middle...
-SCORE_OUT_W = 672  # ...this wide at most...
+CAPTION_H = 100  # a caption's height
+BAND_PAD = 24  # room kept over and under the score panel and captions, in the band
+SCORE_OUT_W = 672  # the game's score panel is shown this wide at most...
 SCORE_MAX_ZOOM = 1.92  # ...and blown up no more than this
 SCORE_ROUND = 0.3  # its corners' radius, as a share of its height
 SUPER = 4  # rounded shapes are drawn this many times bigger, then shrunk (smooth edges)
@@ -266,13 +270,14 @@ def _path(xs: list[int], lo: int, hi: int) -> str:
 @dataclass(frozen=True)
 class GameView:
     """The part of the game shown: a box of this size, its left edge moving within
-    [lo, hi] to follow the champion."""
+    [lo, hi] to follow the champion, shown `out_h` tall in the Short."""
 
     w: int
     h: int
     y: int
     lo: int
     hi: int
+    out_h: int
     xs: list[int]  # its left edge, TRACK_FPS times a second
 
     @property
@@ -305,36 +310,37 @@ def hud_strip(hud: Box | None, cam: Box) -> tuple[Box, int] | None:
 def game_view(
     cam: Box,
     champion: list[float] | None,
-    game_h: int = GAME_H,
+    room: int = GAME_H,
     play_h: int = SRC_H,
     play_top: int = 0,
 ) -> GameView:
-    """The part of the game shown, the shape of the game's part of the Short (`game_h`
-    tall), from the screen's rows between `play_top` and `play_h` (under the score panel
-    and above the HUD, which are shown on their own), never with the webcam in it, and
-    following the champion (the middle of the screen if it wasn't found).
+    """The part of the game shown: VIEW_W of the screen's pixels wide (all of a fight,
+    not just the champion), from the screen's rows between `play_top` and `play_h` (under
+    the score panel and above the HUD, which are shown on their own), never with the
+    webcam in it, and following the champion (the middle of the screen if it wasn't
+    found). Shown W wide, so no more than `room` tall: fewer rows (the middle ones) if
+    there are too many.
 
     All those rows beside the webcam if the champion stays in them (well inside);
-    otherwise the part above (or below) the webcam, zoomed in, if that leaves enough of
-    the screen; else all the rows beside the webcam anyway."""
-    aspect = W / game_h
+    otherwise the rows above (or below) the webcam, if there are enough of them; else all
+    the rows beside the webcam anyway."""
     champion = champion or [SRC_W / 2]
 
-    def view(y: int, h: int, lo: int | None = None, hi: int | None = None) -> GameView:
-        w = min(round(h * aspect), SRC_W)
-        lo, hi = max(0, lo or 0), min(SRC_W - w, SRC_W - w if hi is None else hi)
-        return GameView(w, h, y, lo, max(lo, hi), [])
+    def view(y: int, rows: int, lo: int = 0, hi: int = SRC_W) -> GameView:
+        w = min(VIEW_W, hi - lo) // 2 * 2
+        h = min(rows, room * w // W) // 2 * 2
+        out_h = round(W * h / w / 2) * 2
+        return GameView(w, h, y + (rows - h) // 2, lo, hi - w, out_h, [])
 
     def fits(v: GameView) -> float:
         reach = [abs(x - min(max(x, v.lo + v.w / 2), v.hi + v.w / 2)) for x in champion]
         return sum(r <= (0.5 - EDGE) * v.w for r in reach) / len(champion)
 
     rows = play_h - play_top
-    w = round(rows * aspect)
     if cam.y >= play_h or cam.bottom <= play_top:  # the webcam isn't in these rows
         full = view(play_top, rows)
     elif cam.x + cam.w / 2 > SRC_W / 2:  # it is: beside it
-        full = view(play_top, rows, hi=cam.x - w)
+        full = view(play_top, rows, hi=cam.x)
     else:
         full = view(play_top, rows, lo=cam.right)
     chosen = full
@@ -343,7 +349,7 @@ def game_view(
         if max(above, below) >= MIN_GAME_H:
             chosen = view(play_top, above) if above >= below else view(play_h - below, below)
     return GameView(
-        chosen.w, chosen.h, chosen.y, chosen.lo, chosen.hi,
+        chosen.w, chosen.h, chosen.y, chosen.lo, chosen.hi, chosen.out_h,
         _pan(champion, chosen.w, chosen.lo, chosen.hi),
     )  # fmt: skip
 
@@ -424,14 +430,23 @@ def _clean(text: str) -> str:
     return text.upper().replace("{", "(").replace("}", ")").replace("\\", "/")
 
 
-def score_place(score: Box | None) -> Box | None:
-    """Where the game's score panel goes in the Short: at the top of the game's part, in the
-    middle, blown up."""
+def score_place(score: Box | None, y: int = 0) -> Box | None:
+    """Where the game's score panel goes in the Short: `y` down, in the middle, blown
+    up."""
     if score is None:
         return None
     zoom = min(SCORE_MAX_ZOOM, SCORE_OUT_W / score.w)
     w, h = round(score.w * zoom / 2) * 2, round(score.h * zoom / 2) * 2
-    return Box((W - w) // 2, SCORE_Y, w, h)
+    return Box((W - w) // 2, y, w, h)
+
+
+def band_needs(score: Box | None, captions: bool) -> int:
+    """How tall the band over the game must be for the score panel and the captions."""
+    placed = score_place(score)
+    inside = (placed.h if placed else 0) + (CAPTION_H if captions else 0)
+    if placed and captions:
+        inside += CAPTION_GAP
+    return inside + 2 * BAND_PAD
 
 
 def captions_ass(words: list[Word], font_name: str, y: int = CAPTION_Y) -> str:
@@ -555,30 +570,34 @@ def render_short(
     """Encode the Short. `hud` and `score` are the game's HUD and score panel on the
     screen, if they were found. Returns the words used for the captions."""
     words = transcribe(video, start, length, models)
-    score_at = score_place(score)
-    ass = work / "captions.ass"
-    cap_y = score_at.bottom + CAPTION_GAP if score_at else CAPTION_Y
-    ass.write_text(captions_ass(words, "Chakra Petch", cap_y), encoding="utf-8")
-
     top = face_crop(cam, face)
     strip = hud_strip(hud, cam)
-    game_h = GAME_H - strip[1] if strip else GAME_H
+    room = GAME_H - strip[1] if strip else GAME_H  # for the band and the game under it
     play_h = strip[0].y if strip else SRC_H
     # Under the score panel, and the line its height under it (some streamers' frames per
     # second and ping), so neither is in the game's part as well.
-    play_top = score.bottom + score.h if score_at and score else 0
-    game = game_view(cam, track_champion(video, start, length), game_h, play_h, play_top)
+    play_top = score.bottom + score.h if score else 0
+    need = band_needs(score, bool(words))
+    game = game_view(cam, track_champion(video, start, length), room - need, play_h, play_top)
+    band = room - game.out_h
+    y = TOP_H + (band - need) // 2 + BAND_PAD  # the score panel and captions, in its middle
+    score_at = score_place(score, y)
+    ass = work / "captions.ass"
+    cap_y = score_at.bottom + CAPTION_GAP if score_at else y
+    ass.write_text(captions_ass(words, "Chakra Petch", cap_y), encoding="utf-8")
+
     png = work / "overlay.png"
-    overlay(streamer, fonts, TOP_H + game_h if strip else None, score_at).save(png)
+    overlay(streamer, fonts, TOP_H + room if strip else None, score_at).save(png)
     fade = 0.25
     parts = {  # each part of the Short: the screen's crop (x as an expression) and height
         "top": (top.w, top.h, str(top.x), top.y, TOP_H),
-        "game": (game.w, game.h, f"'{game.expr}'", game.y, game_h),
+        "game": (game.w, game.h, f"'{game.expr}'", game.y, game.out_h),
     }
     if strip:
         s, s_h = strip
         parts["hud"] = (s.w, s.h, str(s.x), s.y, s_h)
     sources = [*parts, "score"] if score_at else list(parts)
+    stack = ["top", "band", "shown", *(["hud"] if strip else [])]
     graph = (
         # The boxes are in 1080p pixels: a broadcast in another size is made 1080p first.
         f"[0:v]scale={SRC_W}:{SRC_H},split={len(sources)}"
@@ -587,8 +606,12 @@ def render_short(
             f"[src_{p}]crop={w}:{h}:{x}:{y},scale={W}:{out_h}:flags=lanczos,setsar=1[{p}];"
             for p, (w, h, x, y, out_h) in parts.items()
         )
-        + "".join(f"[{p}]" for p in parts)
-        + f"vstack={len(parts)}[stack];"
+        # The band: the top of the game shown, mirrored (so it carries on from the game's
+        # edge), stretched, blurred and darkened.
+        + f"[game]split[shown][mirror];[mirror]crop={W}:{min(band, game.out_h)}:0:0,vflip,"
+        f"scale={W}:{band},boxblur=24:2,eq=brightness=-0.18:saturation=0.7[band];"
+        + "".join(f"[{p}]" for p in stack)
+        + f"vstack={len(stack)}[stack];"
     )
     inputs = ["-i", str(video), "-i", str(png)]
     if score and score_at:  # with its corners rounded off by a mask (input 2)
