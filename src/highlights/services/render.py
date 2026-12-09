@@ -59,6 +59,7 @@ from highlights.video.render import (
     timeline,
     usable_length,
 )
+from highlights.video.speech import follow_speech
 from highlights.video.thumbnail import ThumbnailInfo, make_thumbnail
 
 log = logging.getLogger(__name__)
@@ -73,7 +74,9 @@ CLOCK_GAP_S = 3.0  # ...and again this much later; both readings must agree
 CLOCK_MIN_GAME_S = 60.0  # before this the loading screen may still be up
 MIN_SHIFT_S = 1.5  # the clock reads whole seconds: smaller differences are rounding
 MAX_SHIFT_S = 30.0  # larger ones are misreads
-EDGE_SEARCH_S = 2.5  # clip edges move to the quietest moment within this
+EDGE_SEARCH_S = 2.5  # clip edges move to the quietest moment within this...
+SPEECH_BACK_S = 3.0  # ...then, if the streamer is talking there, the start up to this much
+SPEECH_AHEAD_S = 10.0  # earlier and the end up to this much later, till they pause
 MERGE_GAP_S = 1.0  # clips closer than this become one
 MIN_CLIP_S = 8.0
 CLOCK_WORKERS = 4
@@ -487,6 +490,11 @@ def plan_clips(
         if loudness is not None:
             start = loudness.quietest(start - EDGE_SEARCH_S, start + EDGE_SEARCH_S)
             end = loudness.quietest(end - EDGE_SEARCH_S, end + EDGE_SEARCH_S)
+            # Not the game's end: the end card has the streamer after the game.
+            if not any(m.kind == "GAME_END" for m in group.moments):
+                start, end = follow_speech(
+                    path, start, end, SPEECH_BACK_S, SPEECH_AHEAD_S, duration
+                )
         start, end = max(0.0, start), min(duration, end)
         if end - start < MIN_CLIP_S:
             continue

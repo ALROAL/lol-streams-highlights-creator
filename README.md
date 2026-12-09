@@ -76,7 +76,10 @@ the channel's picture and name on a band like the first, with the rest of the he
   the broadcast and checks its clock, finds the webcam, HUD and score panel on 24 frames
   taken across the game (a face detector, then the screen's still edges), follows the
   champion by its health bar, writes the captions with faster-whisper (run on this
-  computer) and renders it to `data/shorts/<streamer>/`. A face the detector can't see (a
+  computer) and renders it to `data/shorts/<streamer>/`. A Short shows from 12 s before
+  the streak's first kill to 5 s after its last (20 to 45 s), then, like the videos'
+  clips, starts up to 3 s earlier and goes on up to 12 s longer while the streamer is
+  talking, so their reaction isn't cut off (60 s at most). A face the detector can't see (a
   cap over the eyes, like Rekkles's) is fine if the webcam is in a corner of the screen:
   it's found as the rectangle there that is partly moving (the streamer) and mostly still
   (the room). No webcam found: no Short, and another play takes its time.
@@ -114,7 +117,10 @@ accounts have to come from elsewhere (e.g. lolpros.gg).
 2. Each clip is placed through the position of in-game 0:00 read in the downloaded file,
    and checked again against the in-game clock where it starts, in case the broadcast
    skipped or the game paused. Its edges then move to the quietest moment within 2.5 s,
-   so cuts don't land mid-word.
+   so cuts don't land mid-word, and if the streamer is talking there (a voice detector,
+   Silero's, hears them over the game) the clip starts up to 3 s earlier, where they
+   began, and goes on up to 10 s longer, until they pause, so a reaction isn't cut off
+   (not the game's last clip: the end card has the streamer after the game).
 3. The video opens with the game's best play: the biggest multi-kill, ace, fight or Baron
    from minute 16 on (a triple kill or more counts at any time; the end of the game never
    does, so the result stays a surprise). If nothing qualifies, it opens with the title

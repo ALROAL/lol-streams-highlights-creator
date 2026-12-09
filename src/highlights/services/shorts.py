@@ -65,6 +65,7 @@ from highlights.video.frames import BroadcastReader, FrameError
 from highlights.video.hls import HLSError, download_section
 from highlights.video.render import probe
 from highlights.video.short import SRC_H, SRC_W, ShortError, render_short
+from highlights.video.speech import follow_speech
 
 log = logging.getLogger(__name__)
 
@@ -78,7 +79,10 @@ MIN_EXCESS = -1.0  # being under one's share helps this much at most
 MAX_ATTEMPTS = 3
 RETRY_AFTER = timedelta(minutes=30)
 STALE_AFTER = timedelta(hours=1)  # a Short still "running" after this was interrupted
-MARGIN_S = 15.0  # broadcast downloaded around the Short, for the clock check
+MARGIN_S = 15.0  # broadcast downloaded around the Short, for the clock check and...
+SPEECH_BACK_S = 3.0  # ...for the streamer: it starts up to this much earlier if they're
+SPEECH_AHEAD_S = 12.0  # talking, and goes on up to this much longer while they react...
+LONGEST_S = 60.0  # ...but is never longer than this
 MAX_DRIFT_S = 5.0  # a clock reading further off than this from the broadcast's is a misread
 LAYOUT_HEIGHT = 720  # frames for the layout are taken at this quality (smaller segments)
 LAYOUT_EDGE_S = 60.0  # ...from this far into the game to this far from its end
@@ -534,10 +538,17 @@ def make_short(
                 session.commit()
             cam = layout_from_dict(s.layout)
 
+            # Not cut off mid-sentence: on while the streamer reacts to the play.
+            begin, finish = follow_speech(
+                clip, at0 + s.start_s, at0 + s.end_s, SPEECH_BACK_S, SPEECH_AHEAD_S,
+                probe(clip)[0] - 0.5,
+            )  # fmt: skip
+            length = min(finish - begin, LONGEST_S)
+
             step("Rendering")
             part = work / "short.mp4"
             words = render_short(
-                clip, at0 + s.start_s, length, cam.box, cam.face, facts.streamer,
+                clip, begin, length, cam.box, cam.face, facts.streamer,
                 Fonts.in_assets(settings.assets_dir), models_dir(settings), part, work,
                 hud=cam.hud, score=cam.score, preset=settings.render_preset,
                 crf=settings.render_crf, logo=channel_logo(settings),
