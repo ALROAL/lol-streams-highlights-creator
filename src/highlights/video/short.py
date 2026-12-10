@@ -56,7 +56,8 @@ HUD_PAD = 8  # pixels of the screen shown around the HUD
 HUD_MAX_ZOOM = 1.8  # a small HUD is not blown up more than this (more of the screen instead)
 TRACK_FPS = 4  # the champion is looked for this many times a second
 TRACK_W = 960  # in frames this wide
-BAR_W = 52  # a full health bar, in those frames
+BAR_W = 52  # a full health bar, in those frames...
+MIN_BAR = 3  # ...and the least of one that is seen (the champion almost dead)
 MISS = 1.0  # cost of a look without the champion's bar...
 JUMP = 300  # ...and pixels (in those frames, across and down) it moving costs the same
 STILL = 12  # bars within this many pixels are in the same place...
@@ -68,7 +69,7 @@ OWN_BAR = {  # the streamer's own champion's health bar (HSV, OpenCV's scale)
     "green": ((45, 90, 120), (70, 255, 255)),
     "yellow": ((18, 120, 150), (34, 255, 255)),  # in colour-blind mode
 }
-MIN_SEEN = 0.3  # share of the looks the champion's bar must be found in
+MIN_SEEN = 0.1  # share of the looks the champion's bar must be found in
 DEADZONE = 0.15  # the champion may wander this share of the view's width off its middle
 EASE_S = 0.4  # ...before the view follows, taking about this long to catch up
 EDGE = 0.15  # the champion fits in a view if it stays this share of its width off the sides
@@ -135,7 +136,7 @@ def _bars(frame) -> list[tuple[str, float, float]]:
     left end, row). Their own champion's bar is green (yellow in colour-blind mode); allies'
     are blue, enemies' red. A bar is solid (text in the colour, the chat's or the score's,
     has holes in it), no longer than a health bar (a spell being cast has one) and has the
-    champion's level at its left."""
+    champion's level at its left (which tells even a nearly empty one from a speck)."""
     import cv2
     import numpy as np
 
@@ -149,7 +150,7 @@ def _bars(frame) -> list[tuple[str, float, float]]:
         found += [
             (colour, float(x), float(y))
             for x, y, w, h, area in stats[1:]
-            if 4 <= h <= 6 and 10 <= w <= BAR_W + 8 and area >= 0.9 * w * h
+            if 4 <= h <= 6 and MIN_BAR <= w <= BAR_W + 8 and area >= 0.9 * w * h
             and y < HUD_AT * frame.shape[0]  # the HUD's own big bar
             and _level_box(hsv, int(x), int(y))
         ]  # fmt: skip
