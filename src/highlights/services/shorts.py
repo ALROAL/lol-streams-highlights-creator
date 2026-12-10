@@ -6,9 +6,11 @@ the first 9 minutes, from any recent game checked on stream, not only the ones t
 video. Plays in a game's last minute are left out: they'd show who won.
 
 Shorts go out at their own publish times (the Shorts settings, between the videos'). The
-shorts pick step fills the free ones of the next 12 hours, newest plays first, a bigger
-play counting as newer and a streamer who just had one waiting, one Short per game; each
-pick keeps its time (slot_at) until it's uploaded with it. shorts make downloads the play's
+shorts pick step fills each one as late as it can, 1 to 2 hours before it when the
+pipeline runs every hour (youtube.pick_window), with a play from a game that ended at most
+pick_fresh_h hours before it (an older one only when there's none): newest plays first, a
+bigger play counting as newer and a streamer who just had one waiting, one Short per game;
+each pick keeps its time (slot_at) until it's uploaded with it. shorts make downloads the play's
 minute from the broadcast, finds the webcam, HUD and score panel on frames taken across
 the game, and renders it. It's approved as the videos are (review_videos), and the youtube
 upload step sends it, scheduled for its time.
@@ -69,8 +71,6 @@ from highlights.video.speech import follow_speech
 
 log = logging.getLogger(__name__)
 
-HORIZON = timedelta(hours=12)  # publish times filled ahead
-LEAD = timedelta(hours=1)  # a Short takes minutes to make and upload
 STUCK_AFTER = timedelta(days=1)  # a pick not made by then is given up
 MIX_WINDOW = timedelta(days=7)  # the streamer mix is kept over this period
 BURST_WINDOW = timedelta(hours=24)  # a streamer's Shorts in this period count again
@@ -151,13 +151,15 @@ class ShortPick:
     slot: datetime
     age_h: float
     effective_h: float
+    stale: bool = False  # older than pick_fresh_h at its time: there was nothing newer
 
     def describe(self, tz) -> str:
         pg = self.game
+        note = " (nothing fresher to pick)" if self.stale else ""
         return (
             f"{self.slot.astimezone(tz):%a %b %d %H:%M}  {pg.account.streamer.display_name}'s "
             f"{play_name(self.play.kills)} on {pg.champion} at {_clock(self.play.t)}: game ended "
-            f"{self.age_h:.0f} h ago, counts as {self.effective_h:.0f} h"
+            f"{self.age_h:.0f} h ago, counts as {self.effective_h:.0f} h{note}"
         )
 
 
@@ -166,6 +168,7 @@ class ShortPickReport:
     picks: list[ShortPick] = field(default_factory=list)
     replanned: list[tuple[Short, datetime]] = field(default_factory=list)
     dropped: list[tuple[Short, str]] = field(default_factory=list)
+    window: tuple[datetime, datetime] | None = None  # the publish times this run fills
     free_regular: int = 0
     free_extra: int = 0
     candidates: int = 0
@@ -305,10 +308,10 @@ def plan_short_picks(
     taken = yt.short_slots_taken(session, include_picks=False) | {
         s.slot_at for s in held if s.id not in dead and s.id not in late_ids
     }
-    start, end = at + LEAD, at + HORIZON
-    free = [
-        (t, extra) for t, extra, _ in schedule.slots(start, days=3) if t <= end and t not in taken
-    ]
+    start, end = yt.pick_window(settings, at)
+    report.window = (start, end)
+    ahead = list(schedule.slots(start, days=3))
+    free = [(t, extra) for t, extra, _ in ahead if t <= end and t not in taken]
     for s, (t, _) in zip(sorted(late, key=lambda s: s.picked_at), free, strict=False):
         report.replanned.append((s, t))
         taken.add(t)
@@ -318,7 +321,10 @@ def plan_short_picks(
 
     pool = candidates(session, settings, at)
     report.candidates = len(pool)
-    report.extras_used = len(pool) > report.free_regular
+    coming = sum(
+        1 for t, extra, _ in ahead if not extra and t <= at + yt.LOOKAHEAD and t not in taken
+    )
+    report.extras_used = sum(yt.is_fresh(pg, start, settings) for pg, _ in pool) > coming
     recent = [
         s
         for s in session.scalars(_loaded(select(Short).where(Short.picked_at >= at - MIX_WINDOW)))
@@ -333,10 +339,13 @@ def plan_short_picks(
         return age_h(pg) - KILL_H * (play.kills - 2) + settings.pick_variety_h * mix.penalty(pg)
 
     for slot, extra in free:
-        if not pool or (extra and not report.extras_used):
+        fresh = [c for c in pool if yt.is_fresh(c[0], slot, settings)]
+        if not pool or (extra and (not report.extras_used or not fresh)):
             continue
-        pg, play = min(pool, key=lambda c: (effective_h(*c), c[0].id))
-        report.picks.append(ShortPick(pg, play, slot, age_h(pg), effective_h(pg, play)))
+        pg, play = min(fresh or pool, key=lambda c: (effective_h(*c), c[0].id))
+        report.picks.append(
+            ShortPick(pg, play, slot, age_h(pg), effective_h(pg, play), stale=not fresh)
+        )
         pool = [c for c in pool if c[0].match_id != pg.match_id]
         mix.add(pg)
         taken.add(slot)

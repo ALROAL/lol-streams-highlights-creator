@@ -26,22 +26,24 @@ them.
 
 ### Running on its own
 
-Nothing needs doing by hand once it's set up. Every 2 hours the worker runs **sync →
+Nothing needs doing by hand once it's set up. Every hour the worker runs **sync →
 pick → shorts pick → download → render → shorts make → youtube upload → youtube stats →
 cleanup** (Settings → Automation):
 
 - **sync** finds the streamers' new games and where they are in the broadcasts.
 - **pick** chooses which games become videos. There are more good games than publish
-  times, so it makes only as many videos as the free publish times of the next 12 hours
-  need (from 2 hours ahead: the time a video takes to be made), and each picked game keeps
-  its publish time. It picks among the games that ended in the last 48 hours, checked on
-  stream and worth a video, newest first, but keeps a mix: a game counts as older by 6
-  hours for each video its streamer has had over their share of the last 7 days, and for
-  each one they had in the last 24 hours, and likewise for its role (mid 3, ADC 3, top 3,
-  support 1 by default; jungle isn't picked). A better game counts as newer, by up to half
-  a day. The extra publish times are only filled when there are more games than regular
-  times. A picked game that fails (its download or render fails 3 times, or it isn't made
-  within a day) is given up and another one takes its time.
+  times, and a video should still be recent when it goes public, so each publish time is
+  filled as late as it can be: 1 to 2 hours before it (by the last run that leaves an hour
+  to make the video), and the picked game keeps it. It picks among the games checked on
+  stream and worth a video that ended at most 36 hours before the publish time (Settings →
+  Choosing games); only when there's none, an older one, never older than 48 hours. Newest
+  first, but it keeps a mix: a game counts as older by 6 hours for each video its streamer
+  has had over their share of the last 7 days, and for each one they had in the last 24
+  hours, and likewise for its role (mid 3, ADC 3, top 3, support 1 by default; jungle isn't
+  picked). A better game counts as newer, by up to half a day. The extra publish times are
+  only filled with fresh games, when there are more of them than regular times in the next
+  12 hours. A picked game that fails (its download or render fails 3 times, or it isn't
+  made within a day) is given up and another one takes its time.
 - **shorts pick** and **shorts make** do the same for the YouTube Shorts (see "Shorts").
 - **download** and **render** only make the picked games. Videos are approved as soon as
   they're rendered (Settings → Automation → Review before upload brings back the review).
@@ -69,8 +71,10 @@ the channel's picture and name on a band like the first, with the rest of the he
   against the in-game clock.
 - **When:** at their own times, between the videos' (5 a day: weekdays 10:30, 13:30,
   16:30, 19:30, 22:30; Settings → Shorts, with the YouTube time zone and holidays).
-  **shorts pick** fills the free ones of the next 12 hours, newest plays first; a triple
-  kill counts as 12 hours newer than a double, and a streamer who just had one waits.
+  **shorts pick** fills each one 1 to 2 hours before it, as the videos are, from games
+  that ended at most 36 hours before it (an older one only when there's none), newest
+  plays first; a triple kill counts as 12 hours newer than a double, and a streamer who
+  just had one waits.
   One Short per game.
 - **Making one** (about half a minute): **shorts make** downloads the play's minute from
   the broadcast and checks its clock, finds the webcam, HUD and score panel on 24 frames
@@ -210,9 +214,7 @@ Then:
     add one-off days like a Worlds final): 08:00, 09:00, 12:00, 15:00, 17:00, 19:00 and
     21:00.
 
-  The best videos are saved for the weekend: one whose game score is in the top 25% of the
-  last 60 days' videos takes the next free weekend or holiday time, if there's one within a
-  week. The other choices are public right away, unlisted or private. Uploads are resumable: if a job stops, the next one
+  The other choices are public right away, unlisted or private. Uploads are resumable: if a job stops, the next one
   carries on where it stopped. Each video gets its thumbnail (custom thumbnails need a
   verified channel: youtube.com/verify), tags and the Gaming category. It also goes in its
   streamer's playlist ("tyler1 Stream Highlights"), which is made when missing. After you
@@ -267,7 +269,7 @@ docker compose up -d          # database, panel and worker; the panel sets up th
 ```
 
 Then open http://localhost:8000 and run **Load streamers file** from the Jobs page. From
-then on the worker finds, picks, makes and uploads videos every 2 hours (once a YouTube
+then on the worker finds, picks, makes and uploads videos every hour (once a YouTube
 channel is connected); the panel shows what it did.
 
 Everything can still be run from a terminal:
@@ -302,7 +304,7 @@ less than `MIN_FREE_DISK_GB` (20 GB) would be left.
 | `highlights account list` | List streamers and their accounts |
 | `highlights seed FILE` | Add the streamers and accounts listed in a TOML file |
 | `highlights sync` | Fetch recent ranked games and their highlight moments, find them in the streamers' broadcasts and check the position with the in-game clock |
-| `highlights pick` | Pick the games to make into videos for the free publish times of the next 12 hours (`--dry-run`) |
+| `highlights pick` | Pick the games to make into videos for the publish times 1 to 2 hours ahead (`--dry-run`) |
 | `highlights download` | Download the picked games, newest first (`--max N`, `--streamer`, `--dry-run`; `--match ID` downloads any game) |
 | `highlights render` | Make highlight videos of the picked, downloaded games (`--max N`, `--streamer`, `--dry-run`; `--match ID` renders any downloaded game) |
 | `highlights thumbnail MATCH_ID` | Make a game's thumbnail again |
@@ -311,7 +313,7 @@ less than `MIN_FREE_DISK_GB` (20 GB) would be left.
 | `highlights youtube upload` | Upload the approved videos and Shorts not on YouTube yet (`--match ID`, `--max N`); an interrupted upload resumes |
 | `highlights youtube text` | Make the titles and descriptions again (not those edited by hand) and update the videos on YouTube (`--match ID`, `--dry-run`) |
 | `highlights youtube stats` | Read the channel's and the videos' statistics from YouTube (`--match ID`) |
-| `highlights shorts pick` | Pick the plays to make into Shorts for the free Shorts times of the next 12 hours (`--dry-run`) |
+| `highlights shorts pick` | Pick the plays to make into Shorts for the Shorts times 1 to 2 hours ahead (`--dry-run`) |
 | `highlights shorts make` | Make the picked Shorts (`--max N`, `--dry-run`; `--id N` makes one again) |
 | `highlights shorts list` | The Shorts picked lately: publish time, what became of them (`--days N`) |
 | `highlights cleanup` | Delete the downloads, videos and Shorts that aren't needed any more (`--dry-run`) |

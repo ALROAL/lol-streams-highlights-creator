@@ -1,13 +1,16 @@
 """Choosing which games become videos, so the channel gets its videos every day without
 anyone choosing them.
 
-There are more good games than publish times, so the pick step makes only as many videos
-as the free publish times of the next 12 hours need (from 2 hours on, the time a video
-takes to download, render and upload). Each pick keeps its publish time (slot_at) until
-the video is uploaded with it, and download and render only make picked games.
+There are more good games than publish times, and a video should be of a game that's still
+recent when it goes public. So each publish time is filled as late as it can be: by the
+last pipeline run that leaves an hour to download, render and upload the video (see
+youtube.pick_window), 1 to 2 hours before it when the pipeline runs every hour. Each pick
+keeps its publish time (slot_at) until the video is uploaded with it, and download and
+render only make picked games.
 
-Which games: those that ended in the last pick_max_age_h hours, checked on stream, worth a
-video, in a role of the mix. Newest first, by an "effective age" in hours:
+Which games: those checked on stream, worth a video, in a role of the mix, that ended at
+most pick_fresh_h hours before the publish time; when there's none, an older one (up to
+pick_max_age_h hours old). Newest first, by an "effective age" in hours:
 
     hours since the game ended
     - 24 x (score - min_score)               a better game counts as newer
@@ -18,9 +21,8 @@ video, in a role of the mix. Newest first, by an "effective age" in hours:
 so a streamer or role that had many videos lately waits, and one that had few goes ahead,
 but a burst of games from one of them is spread over the days.
 
-Extra publish times (in brackets) are filled only when there are more games to pick from
-than regular times to fill. One of the best games (see youtube.is_standout) takes the next
-free weekend or holiday time instead, and the pick goes on for the time it leaves.
+Extra publish times (in brackets) are filled only with fresh games, and only when there are
+more of them than regular times in the next 12 hours.
 """
 
 import logging
@@ -51,8 +53,6 @@ from highlights.services import youtube as yt
 
 log = logging.getLogger(__name__)
 
-HORIZON = timedelta(hours=12)  # publish times filled ahead
-LEAD = timedelta(hours=2)  # a pick needs this long to be downloaded, rendered and uploaded
 STUCK_AFTER = timedelta(days=1)  # a pick not rendered by then is given up
 MIX_WINDOW = timedelta(days=7)  # the streamer and role mix is kept over this period
 BURST_WINDOW = timedelta(hours=24)  # a streamer's picks in this period count again
@@ -96,12 +96,12 @@ class Pick:
     slot: datetime
     age_h: float
     effective_h: float
-    weekend: bool = False  # one of the best, kept for a weekend or holiday
+    stale: bool = False  # older than pick_fresh_h at its time: there was nothing newer
 
     def describe(self, tz) -> str:
         pg = self.game
         when = self.slot.astimezone(tz).strftime("%a %b %d %H:%M")
-        note = " (one of the best: kept for the weekend)" if self.weekend else ""
+        note = " (nothing fresher to pick)" if self.stale else ""
         return (
             f"{when}  {pg.account.streamer.display_name} {role_name(pg.position)} "
             f"{pg.champion}: ended {self.age_h:.0f} h ago, score {pg.score:.2f}, "
@@ -114,6 +114,7 @@ class PickReport:
     picks: list[Pick] = field(default_factory=list)
     replanned: list[tuple[PlayerGame, datetime]] = field(default_factory=list)
     dropped: list[tuple[PlayerGame, str]] = field(default_factory=list)
+    window: tuple[datetime, datetime] | None = None  # the publish times this run fills
     free_regular: int = 0
     free_extra: int = 0
     candidates: int = 0
@@ -242,10 +243,10 @@ def plan_picks(session: Session, settings: Settings, at: datetime | None = None)
     taken = yt.taken_slots(session, include_picks=False) | {
         pg.slot_at for pg in held if pg.id not in dead and pg.id not in late_ids
     }
-    start, end = at + LEAD, at + HORIZON
-    free = [
-        (t, extra) for t, extra, _ in schedule.slots(start, days=3) if t <= end and t not in taken
-    ]
+    start, end = yt.pick_window(settings, at)
+    report.window = (start, end)
+    ahead = list(schedule.slots(start, days=3))
+    free = [(t, extra) for t, extra, _ in ahead if t <= end and t not in taken]
     # Late picks go first, into the earliest free times.
     for pg, (t, _) in zip(sorted(late, key=lambda g: g.picked_at), free, strict=False):
         report.replanned.append((pg, t))
@@ -256,7 +257,10 @@ def plan_picks(session: Session, settings: Settings, at: datetime | None = None)
 
     pool = candidates(session, settings, at)
     report.candidates = len(pool)
-    report.extras_used = len(pool) > report.free_regular
+    coming = sum(
+        1 for t, extra, _ in ahead if not extra and t <= at + yt.LOOKAHEAD and t not in taken
+    )
+    report.extras_used = sum(yt.is_fresh(pg, start, settings) for pg in pool) > coming
     recent = [
         pg
         for pg in session.scalars(
@@ -277,23 +281,16 @@ def plan_picks(session: Session, settings: Settings, at: datetime | None = None)
         )
 
     for slot, extra in free:
-        if slot in taken or (extra and not report.extras_used):
+        fresh = [g for g in pool if yt.is_fresh(g, slot, settings)]
+        if extra and (not report.extras_used or not fresh):
             continue
-        while pool:
-            best = min(pool, key=lambda g: (effective_h(g), g.id))
-            pick = Pick(best, slot, age_h(best), effective_h(best))
-            pool = [g for g in pool if g.match_id != best.match_id]
-            mix.add(best)
-            if yt.is_standout(session, best.score, settings):
-                weekend = yt.weekend_slot(taken, start, schedule)
-                if weekend is not None and weekend != slot:
-                    pick.slot, pick.weekend = weekend, True
-                    report.picks.append(pick)
-                    taken.add(weekend)
-                    continue  # this time still needs a video
-            report.picks.append(pick)
-            taken.add(slot)
+        if not pool:
             break
+        best = min(fresh or pool, key=lambda g: (effective_h(g), g.id))
+        report.picks.append(Pick(best, slot, age_h(best), effective_h(best), stale=not fresh))
+        pool = [g for g in pool if g.match_id != best.match_id]
+        mix.add(best)
+        taken.add(slot)
     return report
 
 

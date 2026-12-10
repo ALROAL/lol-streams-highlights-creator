@@ -264,12 +264,20 @@ class Settings(BaseSettings):
     score_triple: float = _field(0.0625, "Game score", "Points for each triple kill.", ge=0)
     score_quadra: float = _field(0.125, "Game score", "Points for each quadra kill.", ge=0)
     score_penta: float = _field(0.25, "Game score", "Points for each penta kill.", ge=0)
+    pick_fresh_h: int = _field(
+        36,
+        "Choosing games",
+        "Games and plays are picked for a video or a Short only if they ended at most this "
+        "many hours before its publish time, unless there's none: then an older one (see "
+        "Oldest games). The pick step fills each publish time 1 to 2 hours before it, so the "
+        "newest games get it.",
+        ge=1,
+    )
     pick_max_age_h: int = _field(
         48,
         "Choosing games",
-        "Only games that ended in the last this many hours are picked for a video. There are "
-        "more good games than publish times: the pick step makes only as many videos as the "
-        "free publish times of the next 12 hours need, newest games first.",
+        "Games older than this many hours are never picked, for a video or a Short, even "
+        "when there's nothing newer.",
         ge=1,
     )
     pick_role_mix: str = _field(
@@ -373,15 +381,6 @@ class Settings(BaseSettings):
         "YYYY-MM-DD once (e.g. a Worlds final), thanksgiving for the fourth Thursday of "
         "November.",
     )
-    youtube_weekend_best: int = _field(
-        25,
-        "YouTube",
-        "The best videos are saved for the weekend: a video whose game score is in the top "
-        "this % of the last 60 days' videos takes the next free weekend or holiday time, if "
-        "there's one within a week. 0 = off.",
-        ge=0,
-        le=100,
-    )
     youtube_timezone: str = _field(
         "UTC",
         "YouTube",
@@ -421,9 +420,11 @@ class Settings(BaseSettings):
     )
 
     schedule_hours: float = _field(
-        2,
+        1,
         "Automation",
-        "Run the pipeline steps below every this many hours (0 = never). Needs the worker.",
+        "Run the pipeline steps below every this many hours (0 = never). Needs the worker. "
+        "Each run picks the games for the publish times after the next run, so 1 hour picks "
+        "them 1 to 2 hours ahead.",
         ge=0,
     )
     schedule_steps: list[str] = _field(

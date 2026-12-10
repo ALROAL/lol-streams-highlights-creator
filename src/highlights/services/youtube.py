@@ -3,8 +3,8 @@ how they do.
 
 Uploads: approving a video (by hand, or as soon as it's rendered) queues it with a publish
 time: the one its game was picked for (services/picking.py), else the next free one of the
-YouTube settings, which has its own times for weekdays, weekends and holidays; the best
-videos wait for a weekend. Private until then, then YouTube makes it public. The upload job
+YouTube settings, which has its own times for weekdays, weekends and holidays. Private
+until then, then YouTube makes it public. The upload job
 sends it in resumable chunks, so a job that stops leaves the next one to carry on, then
 sets the thumbnail and adds the video to the streamer's playlist.
 
@@ -20,7 +20,6 @@ Statistics (the youtube stats job):
 """
 
 import logging
-import math
 import time as clock
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -71,9 +70,9 @@ PACIFIC = ZoneInfo("America/Los_Angeles")  # YouTube's days and quota run on Pac
 SLOT_LEAD = timedelta(hours=1)  # a new publish time is at least this far ahead
 MIN_LEAD = timedelta(minutes=20)  # closer than this when the upload starts: the next one
 EXTRA_AFTER = timedelta(days=1)  # extra times are used when the next regular one is further
-BEST_WAIT = timedelta(days=7)  # how long one of the best videos may wait for a weekend
-SCORE_WINDOW = timedelta(days=60)  # the best videos: compared with this period's videos...
-MIN_SCORES = 8  # ...if there are at least this many
+PICK_LEAD = timedelta(hours=1)  # a game is picked at least this long before its time...
+PICK_SLACK = timedelta(minutes=10)  # ...and at most a pipeline run (and this) longer
+LOOKAHEAD = timedelta(hours=12)  # regular times counted ahead, to decide on extra times
 THUMBNAIL_MAX = 2 * 1024 * 1024
 TAGS_MAX = 450  # YouTube allows 500 characters of tags in all
 SAVE_EVERY_S = 10.0  # how often the upload's progress is saved
@@ -262,36 +261,16 @@ def next_slot(taken: set[datetime], after: datetime, schedule: Schedule) -> date
     return regular
 
 
-def weekend_slot(taken: set[datetime], after: datetime, schedule: Schedule) -> datetime | None:
-    """The first free weekend or holiday time within a week, if there's one."""
-    return _first_free(
-        schedule.slots(after, days=BEST_WAIT.days + 1),
-        taken,
-        lambda at, extra, kind: kind != "weekday" and not extra and at - after <= BEST_WAIT,
-    )
+def pick_window(settings: Settings, at: datetime) -> tuple[datetime, datetime]:
+    """The publish times a pick step run fills: those it is the last run before that still
+    leaves PICK_LEAD to make the video, so the newest games get them."""
+    every = timedelta(hours=settings.schedule_hours if settings.schedule_hours > 0 else 1)
+    return at + PICK_LEAD, at + PICK_LEAD + every + PICK_SLACK
 
 
-def is_standout(session: Session, score: float, settings: Settings) -> bool:
-    """Whether a game's score is among the best of the last 60 days' videos."""
-    share = settings.youtube_weekend_best
-    if share <= 0:
-        return False
-    scores = sorted(
-        session.scalars(
-            select(PlayerGame.score)
-            .join(Render, Render.player_game_id == PlayerGame.id)
-            .where(Render.status == RenderStatus.DONE, Render.finished_at >= now() - SCORE_WINDOW)
-        ),
-        reverse=True,
-    )
-    if len(scores) < MIN_SCORES:
-        return False
-    cut = scores[max(0, math.ceil(len(scores) * share / 100) - 1)]
-    return score >= cut
-
-
-def standout(session: Session, render: Render, settings: Settings) -> bool:
-    return is_standout(session, render.player_game.score, settings)
+def is_fresh(pg: PlayerGame, slot: datetime, settings: Settings) -> bool:
+    """Whether a game is still recent at the time it would go public."""
+    return slot - pg.match.ended_at <= timedelta(hours=settings.pick_fresh_h)
 
 
 def taken_slots(
@@ -323,8 +302,7 @@ def plan_privacy(
     session: Session, settings: Settings, render: Render, video: YouTubeVideo | None = None
 ) -> tuple[str, datetime | None]:
     """The privacy to ask for, and the publish time of a scheduled upload: the one its
-    game was picked for, else the next free one, or the next weekend or holiday one for
-    the best videos."""
+    game was picked for, else the next free one."""
     if settings.youtube_privacy != "scheduled":
         return settings.youtube_privacy, None
     schedule = Schedule.from_settings(settings)
@@ -332,12 +310,7 @@ def plan_privacy(
     taken = taken_slots(session, video, pg)
     if pg.slot_at is not None and pg.slot_at >= now() + MIN_LEAD and pg.slot_at not in taken:
         return "private", pg.slot_at
-    after = now() + SLOT_LEAD
-    if standout(session, render, settings):
-        at = weekend_slot(taken, after, schedule)
-        if at is not None:
-            return "private", at
-    return "private", next_slot(taken, after, schedule)
+    return "private", next_slot(taken, now() + SLOT_LEAD, schedule)
 
 
 def short_slots_taken(

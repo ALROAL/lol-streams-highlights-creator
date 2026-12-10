@@ -459,8 +459,8 @@ def game_label(pg: PlayerGame) -> str:
 def pick(
     dry_run: Annotated[bool, typer.Option(help="Only show what would be picked")] = False,
 ) -> None:
-    """Pick the games to make into videos for the free publish times of the next hours."""
-    from highlights.services.picking import HORIZON, apply_picks, plan_picks, role_name
+    """Pick the games to make into videos for the publish times 1 to 2 hours ahead."""
+    from highlights.services.picking import apply_picks, plan_picks, role_name
 
     settings = get_settings()
     with session_scope() as session:
@@ -483,8 +483,9 @@ def pick(
             if report.free_extra
             else ""
         )
+        lo, hi = (t.astimezone(tz) for t in report.window)
         console.print(
-            f"Free publish times in the next {HORIZON.total_seconds() / 3600:.0f} hours: "
+            f"Free publish times from {lo:%a %H:%M} to {hi:%a %H:%M}: "
             f"{report.free_regular}{extra}. Games to pick from: {report.candidates}."
         )
         if not report.picks:
@@ -1020,8 +1021,8 @@ def short_label(s: Short) -> str:
 def shorts_pick(
     dry_run: Annotated[bool, typer.Option(help="Only show what would be picked")] = False,
 ) -> None:
-    """Pick the plays to make into Shorts for the free Shorts times of the next hours."""
-    from highlights.services.shorts import HORIZON, apply_short_picks, plan_short_picks
+    """Pick the plays to make into Shorts for the Shorts times 1 to 2 hours ahead."""
+    from highlights.services.shorts import apply_short_picks, plan_short_picks
 
     settings = get_settings()
     with session_scope() as session:
@@ -1038,8 +1039,9 @@ def shorts_pick(
             if report.free_extra
             else ""
         )
+        lo, hi = (t.astimezone(tz) for t in report.window)
         console.print(
-            f"Free Shorts times in the next {HORIZON.total_seconds() / 3600:.0f} hours: "
+            f"Free Shorts times from {lo:%a %H:%M} to {hi:%a %H:%M}: "
             f"{report.free_regular}{extra}. Plays to pick from: {report.candidates}."
         )
         if not report.picks:
