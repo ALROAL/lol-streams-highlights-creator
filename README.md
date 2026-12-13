@@ -310,6 +310,33 @@ Downloaded games go to `data/raw/<streamer>/<match id>.mp4`, videos and thumbnai
 aren't needed any more (see "Running on its own"), and downloads and renders stop when
 less than `MIN_FREE_DISK_GB` (20 GB) would be left.
 
+## The Spanish channel (Shimmer Addict ESP)
+
+A second instance runs next to the first, from the same code: its own database, files
+(`data-es/`), panel (http://localhost:8001), streamers and connected channel. Everything
+viewers see is in Spanish: titles, descriptions, tags, playlists, cards, thumbnails, Shorts
+and their captions, and the names of champions, items, runes and spells (as in the Spanish
+game client). Gaming terms stay as Spanish-speaking players say them (doble kill,
+pentakill, build, highlights). The panel stays in English. The language and the channel's
+name are the `CHANNEL_LANGUAGE` and `CHANNEL_NAME` settings (Settings → Channel, `.env`
+only); see `src/highlights/i18n.py` for the text.
+
+```bash
+cp .env.es.example .env.es    # Spanish settings and publish times, on top of .env
+docker compose -f docker-compose.yml -f docker-compose.es.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.es.yml run --rm app highlights seed config/streamers_es.toml
+```
+
+Every command works the same with both `-f` files. The Riot, Twitch and Google keys come
+from `.env` and are shared: both instances use the same Riot rate limit (a 429 makes a
+sync wait and retry, so it's only slower), and the same Google Cloud project's daily quota.
+To connect the channel, add `http://localhost:8001/youtube/callback` to the OAuth client's
+redirect URIs in Google Cloud, then connect from the YouTube page at
+http://localhost:8001/youtube and choose Shimmer Addict ESP when Google asks which channel.
+
+The publish times in `.env.es.example` suit Spain and Latin America (in UTC: times after
+midnight are the evening before in America).
+
 ## Commands
 
 | Command | What it does |

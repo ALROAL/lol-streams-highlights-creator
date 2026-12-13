@@ -1,0 +1,196 @@
+# Shimmer Addict ESP: Spanish-speaking streamers. Same format as streamers.toml.
+# Load into the Spanish instance with:
+#   docker compose -f docker-compose.yml -f docker-compose.es.yml run --rm app highlights seed config/streamers_es.toml
+# (or Load streamers file on its panel's Jobs page, http://localhost:8001).
+#
+# Accounts from Alex's list (TrackDIFF and others), 2026-12-13. Regions were looked up from
+# Riot. Riot IDs Riot didn't find (renamed or mistyped) are left in comments.
+
+[[streamers]]
+twitch = "josedeodo"
+name = "Josedeodo"
+# Not found by Riot on 2026-12-13: Jose#1129
+
+[[streamers.accounts]]
+riot_id = "Josedeodo#NA12"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers.accounts]]
+riot_id = "Odev#123"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers.accounts]]
+riot_id = "Lionel Messi#TL10"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers.accounts]]
+riot_id = "Josedeodo2#BR1"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers]]
+twitch = "werlyb"
+name = "Werlyb"
+# Not found by Riot on 2026-12-13: JorgeCazalobas#ddeo
+
+[[streamers.accounts]]
+riot_id = "El Casanovas#ano"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers.accounts]]
+riot_id = "illo wely#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers.accounts]]
+riot_id = "lllIlIIIIlIll#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers.accounts]]
+riot_id = "TheShy Gitano#PAYO"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers]]
+twitch = "getflakked"
+name = "Flakked"
+# Not found by Riot on 2026-12-13: Hector Pertegal#goatツ
+# Not found by Riot on 2026-12-13: marclirola#goatツ
+# Not found by Riot on 2026-12-13: soltortosa#goatツ
+
+[[streamers.accounts]]
+riot_id = "David Lirola#hope"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers.accounts]]
+riot_id = "LEC#2027"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers.accounts]]
+riot_id = "100x100 MERENGUE#03669"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers.accounts]]
+riot_id = "el tetoncito#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers.accounts]]
+riot_id = "abuelita#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers.accounts]]
+riot_id = "6419#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers]]
+twitch = "adcshiiro"
+name = "AdcShiiro"
+# Not found by Riot on 2026-12-13: Gor D Roger#2016
+
+[[streamers.accounts]]
+riot_id = "Rocks D Xebec#91919"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers.accounts]]
+riot_id = "Lord Gordemort#FAT"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers.accounts]]
+riot_id = "Locked In#2027"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers.accounts]]
+riot_id = "Fumayusi#HIJO2"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers.accounts]]
+riot_id = "PogOrdo#1999"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers.accounts]]
+riot_id = "RøaD2ban#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers]]
+twitch = "donilool"
+name = "Doni"
+# Streams a lot (189 h in 30 days) but neither account had ranked games in the 14 days to 2026-12-13: he may play on another one (discover).
+
+[[streamers.accounts]]
+riot_id = "ZEN Doni#LAS1"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers.accounts]]
+riot_id = "Doйi#BR1"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers]]
+twitch = "sol1xd"
+name = "Sol1XD"
+# No saved Twitch broadcasts in the 30 days to 2026-12-13: nothing to cut until he keeps VODs.
+# Not found by Riot on 2026-12-13: depredador ápice#6XX
+
+[[streamers.accounts]]
+riot_id = "NEO METAL SONIC#6XX"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers.accounts]]
+riot_id = "Archwitch Fina#S1XD"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers.accounts]]
+riot_id = "EYES OF LIES#6XX"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers.accounts]]
+riot_id = "NO EGO 6XX#6678"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers.accounts]]
+riot_id = "SUPER SONIC#6XX"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers.accounts]]
+riot_id = "GODOFHYPERDEATH#6XX"
+source = "web"
+notes = "From Alex's list (2026-12-13)."
+
+[[streamers]]
+twitch = "th3antonio"
+name = "Th3Antonio"
+# Only 4 broadcasts in the 30 days to 2026-12-13; no known account found by Riot (discover can find one).
+# Not found by Riot on 2026-12-13: imbackbby#top
+
+[[streamers]]
+twitch = "elojoninja"
+name = "ElOjoNinja"
+# Not found by Riot on 2026-12-13: Annalgesico33#Ojo
+
+[[streamers.accounts]]
+riot_id = "0jete#WOW"
+source = "web"
+notes = "From Alex's list (2026-12-13)."

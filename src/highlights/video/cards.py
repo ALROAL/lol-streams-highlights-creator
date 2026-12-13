@@ -21,6 +21,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
+from highlights.i18n import card_date, channel_name, tr
+
 W, H = 1920, 1080
 FPS = 30  # the render brings them to 60; nothing here moves fast enough to need more
 M = 110  # left margin
@@ -463,12 +465,10 @@ def _glitch_amount(t: float, length: float, spikes: tuple[float, ...] = ()) -> f
     return amount
 
 
-MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
-
-
 def short_date(d: date) -> str:
-    """DEC 07 2026: reads the same everywhere (07/12 is July 12 in the US)."""
-    return f"{MONTHS[d.month - 1]} {d.day:02d} {d.year}"
+    """DEC 07 2026 (07 DIC 2026 in Spanish): reads the same everywhere (07/12 is July 12
+    in the US)."""
+    return card_date(d)
 
 
 class _Writer:
@@ -551,15 +551,14 @@ class TitleCard(Card):
 
         # Channel, top left.
         self.logo = _round_icon(info.logo, 78, SHIMMER, ring_width=3) if info.logo else None
-        self.channel = _text("SHIMMER ADDICT", _font(str(f.bold), 34), WHITE, spacing=5)
+        self.channel = _text(channel_name().upper(), _font(str(f.bold), 34), WHITE, spacing=5)
         self.tagline = _text(
-            "THE BEST FROM LEAGUE OF LEGENDS STREAMS", _font(str(f.mono), 19), MUTED, spacing=2
+            tr("THE BEST FROM LEAGUE OF LEGENDS STREAMS"), _font(str(f.mono), 19), MUTED, spacing=2
         )
 
         # The headline.
-        self.kicker = _text(
-            f"STREAM HIGHLIGHTS // {short_date(info.day)}", _font(str(f.mono), 30), HOT, spacing=5
-        )
+        kicker = tr("STREAM HIGHLIGHTS // {day}").format(day=short_date(info.day))
+        self.kicker = _text(kicker, _font(str(f.mono), 30), HOT, spacing=5)
         name = info.streamer.upper()
         name_font = _fit(f.title, 176, name, 1120)
         self.name = _text(name, name_font, WHITE, glow=SHIMMER, radius=20, strength=1.4)
@@ -595,13 +594,16 @@ class TitleCard(Card):
             else None
         )
         self.spells = [_slot(p, 58, HEX, pad=8) for p in info.spells[:2]]
-        self.spells_what = _text("SUMMONER SPELLS", what_font, MUTED, spacing=3)
-        top, bottom = what_font.getbbox("SUMMONER SPELLS")[1::2]
+        spells_what = tr("SUMMONER SPELLS")
+        self.spells_what = _text(spells_what, what_font, MUTED, spacing=3)
+        top, bottom = what_font.getbbox(spells_what)[1::2]
         self.spells_what_mid = (top + bottom) / 2
 
-        footer = f"PATCH {info.patch}  //  {info.queue.upper()}  //  LIVE ON TWITCH"
+        footer = tr("PATCH {patch}  //  {queue}  //  LIVE ON TWITCH").format(
+            patch=info.patch, queue=info.queue.upper()
+        )
         self.footer = _text(footer, _font(str(f.mono), 24), MUTED, spacing=3)
-        self.live = _text("LIVE FROM THE STREAMS", _font(str(f.mono), 22), LIME, spacing=2)
+        self.live = _text(tr("LIVE FROM THE STREAMS"), _font(str(f.mono), 22), LIME, spacing=2)
         self.rec_dot = Image.new("RGBA", (36, 36), (0, 0, 0, 0))
         ImageDraw.Draw(self.rec_dot).ellipse((12, 12, 24, 24), fill=(*HOT, 255))
         halo = self.rec_dot.getchannel("A").filter(ImageFilter.GaussianBlur(4))
@@ -734,9 +736,12 @@ class EndCard(Card):
 
         minutes, seconds_ = divmod(info.duration_s, 60)
         self.kicker = _text(
-            f"GAME OVER // {minutes}:{seconds_:02d}", _font(str(f.mono), 30), color, spacing=5
+            tr("GAME OVER // {clock}").format(clock=f"{minutes}:{seconds_:02d}"),
+            _font(str(f.mono), 30),
+            color,
+            spacing=5,
         )
-        result = "VICTORY" if info.win else "DEFEAT"
+        result = tr("VICTORY") if info.win else tr("DEFEAT")
         self.result = _text(
             result, _font(str(f.title), 150), WHITE, glow=color, radius=22, strength=1.5
         )
@@ -752,11 +757,11 @@ class EndCard(Card):
         self.value_font = _font(str(f.bold), 48)
         self.small_font = _font(str(f.mono), 22)
         self.labels = {
-            k: _text(k, self.label_font, MUTED, spacing=3)
+            k: _text(tr(k), self.label_font, MUTED, spacing=3)
             for k in ("K / D / A", "CS", "DAMAGE", "GOLD", "KILL SHARE", "VISION")
         }
 
-        self.build_label = _text("FINAL BUILD", self.label_font, MUTED, spacing=3)
+        self.build_label = _text(tr("FINAL BUILD"), self.label_font, MUTED, spacing=3)
         items = list(info.items)
         self.items = [
             _slot(p, 74, SHIMMER if i < len(items) - 1 else HEX) for i, p in enumerate(items)
@@ -774,10 +779,10 @@ class EndCard(Card):
         thanks_font = _font(str(f.bold), 52)
         self.thanks = [
             _text(line, thanks_font, WHITE, glow=HOT, radius=12, strength=1.2, spacing=3)
-            for line in ("THANKS FOR", "WATCHING")
+            for line in (tr("THANKS FOR"), tr("WATCHING"))
         ]
         self.thanks_sub = _text(
-            "LIKE  //  SUBSCRIBE",
+            tr("LIKE  //  SUBSCRIBE"),
             _font(str(f.mono), 24),
             MUTED,
             glow=VOID,
@@ -827,7 +832,7 @@ class EndCard(Card):
         layer, pad = _text(kda, self.kda_font, WHITE, glow=SHIMMER, radius=10, strength=1.1)
         _put(img, layer, (x0 - pad, py + 54 - pad), k)
         ratio = (info.kills + info.assists) / max(1, info.deaths)
-        perfect = " (PERFECT)" if info.deaths == 0 else ""
+        perfect = tr(" (PERFECT)") if info.deaths == 0 else ""
         layer, pad = _text(f"{ratio * c:.2f} KDA{perfect}", self.small_font, LIME, spacing=2)
         _put(img, layer, (x0 + self.kda_width + 36 - pad, py + 118 - pad), k)
 

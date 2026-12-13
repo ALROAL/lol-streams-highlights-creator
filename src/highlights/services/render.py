@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from highlights.config import Settings
 from highlights.ddragon import DataDragon
+from highlights.i18n import HASHTAGS, lang, long_date, tr
 from highlights.models import (
     Download,
     DownloadStatus,
@@ -211,12 +212,12 @@ def game_facts(pg: PlayerGame, dd: DataDragon) -> GameFacts:
         streamer=streamer.display_name,
         login=streamer.twitch_login,
         champion=dd.display_name(pg.champion),
-        position=POSITIONS.get(lane, lane),
+        position=tr(POSITIONS.get(lane, lane)),
         enemy=dd.display_name(opponent["championName"]) if opponent else None,
         day=pg.match.started_at.astimezone(UTC).date(),
         win=pg.win,
         patch=patch_name(pg.match.game_version),
-        queue=queue_name(pg.match.queue_id),
+        queue=tr(queue_name(pg.match.queue_id)),
         me=me,
         opponent=opponent,
     )
@@ -325,7 +326,9 @@ def make_title(facts: GameFacts) -> str:
     matchup = f"{facts.champion} {facts.position}"
     if facts.enemy:
         matchup += f" vs {facts.enemy}"
-    title = f"{facts.streamer} | {matchup} | Stream Highlights"  # no date (user's choice)
+    title = tr("{streamer} | {matchup} | Stream Highlights").format(  # no date (user's choice)
+        streamer=facts.streamer, matchup=matchup
+    )
     if len(title) > 100:
         title = f"{facts.streamer} | {matchup}"
     return title[:100]
@@ -339,7 +342,7 @@ def _clock(seconds: float) -> str:
 
 
 def _hashtag(text: str) -> str:
-    return "#" + re.sub(r"[^0-9A-Za-z]", "", text)
+    return "#" + re.sub(r"[\W_]", "", text)  # letters (ñ, é too) and digits
 
 
 def make_description(facts: GameFacts, pg: PlayerGame, dd: DataDragon) -> str:
@@ -347,10 +350,16 @@ def make_description(facts: GameFacts, pg: PlayerGame, dd: DataDragon) -> str:
     timestamps either: YouTube would turn them into chapters, which the channel doesn't
     use."""
     me = facts.me
-    against = f" against {facts.enemy}" if facts.enemy else ""
+    against = tr(" against {enemy}").format(enemy=facts.enemy) if facts.enemy else ""
     lines = [
-        f"{facts.streamer} plays {facts.champion} {facts.position}{against} "
-        f"({facts.queue}, {facts.day.day} {facts.day:%B %Y}).",
+        tr("{streamer} plays {champion} {position}{against} ({queue}, {day}).").format(
+            streamer=facts.streamer,
+            champion=facts.champion,
+            position=facts.position,
+            against=against,
+            queue=facts.queue,
+            day=long_date(facts.day),
+        ),
         "",
     ]
 
@@ -359,20 +368,29 @@ def make_description(facts: GameFacts, pg: PlayerGame, dd: DataDragon) -> str:
     if names[0]:
         tree = f" ({names[1]})" if names[1] else ""
         rest = f" / {names[2]}" if names[2] else ""
-        lines.append(f"Runes: {names[0]}{tree}{rest}")
+        lines.append(tr("Runes: {runes}").format(runes=f"{names[0]}{tree}{rest}"))
     spells = [dd.spell_name(me.get(k, 0)) for k in ("summoner1Id", "summoner2Id")]
     if any(spells):
-        lines.append("Summoner spells: " + ", ".join(s for s in spells if s))
+        lines.append(
+            tr("Summoner spells: {spells}").format(spells=", ".join(s for s in spells if s))
+        )
     build = [dd.item_name(i) for i in _items(me)[:6] if i]
     if build:
-        lines.append("Final build: " + ", ".join(b for b in build if b))
+        lines.append(tr("Final build: {build}").format(build=", ".join(b for b in build if b)))
     region = re.sub(r"\d", "", pg.account.platform).upper()
-    lines += [f"Account: {pg.account.riot_id} ({region})", f"Patch {facts.patch}", ""]
+    lines += [
+        tr("Account: {account} ({region})").format(account=pg.account.riot_id, region=region),
+        tr("Patch {patch}").format(patch=facts.patch),
+        "",
+    ]
 
     if pg.vod_id and pg.vod_offset_s is not None:
-        lines.append(f"The game on stream: {twitch_link(pg.vod_id, pg.vod_offset_s - 30)}")
-    lines += [f"{facts.streamer} on Twitch: https://www.twitch.tv/{facts.login}", ""]
-    lines.append(" ".join(_hashtag(t) for t in ("LeagueOfLegends", facts.streamer, facts.champion)))
+        url = twitch_link(pg.vod_id, pg.vod_offset_s - 30)
+        lines.append(tr("The game on stream: {url}").format(url=url))
+    url = f"https://www.twitch.tv/{facts.login}"
+    lines += [tr("{streamer} on Twitch: {url}").format(streamer=facts.streamer, url=url), ""]
+    hashtags = [*HASHTAGS.get(lang(), HASHTAGS["en"]), facts.streamer, facts.champion]
+    lines.append(" ".join(_hashtag(t) for t in hashtags))
     return "\n".join(lines)
 
 

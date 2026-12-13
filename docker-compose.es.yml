@@ -1,0 +1,32 @@
+# The Spanish channel (Shimmer Addict ESP): a second instance of everything, next to the
+# English one. Same code and image; its own database, files, panel and connected channel.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.es.yml up -d
+#   docker compose -f docker-compose.yml -f docker-compose.es.yml run --rm app highlights sync
+#
+# Panel: http://localhost:8001. Settings: .env (shared keys) with .env.es on top
+# (CHANNEL_LANGUAGE=es, the publish times...). Files: data-es/.
+name: lol-highlights-es
+
+x-es: &es
+  env_file:
+    - .env
+    - .env.es
+  volumes:
+    - ./data-es:/data
+    - ./data/models:/data/models # face and speech models: the English instance's copy
+
+services:
+  db:
+    ports: !reset [] # the English instance has 5432; reach this one with docker compose exec
+
+  web:
+    <<: *es
+    ports: !override
+      - "127.0.0.1:8001:8000"
+
+  worker:
+    <<: *es
+
+  app:
+    <<: *es

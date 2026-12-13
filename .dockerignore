@@ -6,3 +6,5 @@
 **/__pycache__
 data
 legacy
+data-es
+.env.es

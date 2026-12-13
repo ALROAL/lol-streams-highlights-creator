@@ -20,6 +20,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 log = logging.getLogger(__name__)
 
 GROUPS = [
+    "Channel",
     "Riot API",
     "Twitch",
     "Choosing games",
@@ -177,6 +178,22 @@ def _field(default: Any, group: str, help: str, *, extra: dict | None = None, **
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    channel_language: str = _field(
+        "en",
+        "Channel",
+        "The language of everything viewers see: titles, descriptions, tags, playlists, "
+        "cards, thumbnails, Shorts, captions and the names of champions, items, runes and "
+        "spells. The panel stays in English. One per instance (Shimmer Addict ESP runs its "
+        "own, with es).",
+        extra={"env_only": True, "choices": ["en", "es"]},
+    )
+    channel_name: str = _field(
+        "Shimmer Addict",
+        "Channel",
+        "The channel's name on the cards, thumbnails, Shorts and banner.",
+        extra={"env_only": True},
+    )
 
     riot_api_key: SecretStr = _field(
         SecretStr(""),

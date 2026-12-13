@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
+from highlights.i18n import channel_name, tr
 from highlights.video.cards import (
     HEX,
     HOT,
@@ -373,12 +374,12 @@ def _brackets(color, box: tuple[int, int, int, int], arm: int = 46) -> Image.Ima
 
 def _lettering(img: Image.Image, fonts: Fonts, logo: Path | None) -> Image.Image:
     canvas = img.convert("RGBA")
-    title_text = "SHIMMER ADDICT"
+    title_text = channel_name().upper()
     logo_size, gap = 214, 64
     room = SAFE_W - 140 - (logo_size + gap if logo else 0)
     title_font = _fit(fonts.title, 150, title_text, room)
     kicker_font = _font(str(fonts.mono), 30)
-    kicker_text = "LEAGUE OF LEGENDS  //  STREAM HIGHLIGHTS"
+    kicker_text = tr("LEAGUE OF LEGENDS  //  STREAM HIGHLIGHTS")
 
     # Glyph boxes, to stack the lines by what's visible.
     kt, kb = kicker_font.getbbox(kicker_text)[1::2]
@@ -405,7 +406,7 @@ def _lettering(img: Image.Image, fonts: Fonts, logo: Path | None) -> Image.Image
 
     # HUD marks in the corners of the part every device shows.
     small = _font(str(fonts.mono), 21)
-    layer, pad = _text("LIVE FROM THE STREAMS", small, LIME, spacing=3)
+    layer, pad = _text(tr("LIVE FROM THE STREAMS"), small, LIME, spacing=3)
     rx = SX0 + SAFE_W - 46 - (layer.width - 2 * pad)
     _put(canvas, layer, (rx - pad, SY0 + 42 - pad))
     dot = Image.new("RGBA", (36, 36), (0, 0, 0, 0))
@@ -415,7 +416,7 @@ def _lettering(img: Image.Image, fonts: Fonts, logo: Path | None) -> Image.Image
     _put(canvas, Image.alpha_composite(halo, dot), (rx - 32, SY0 + 42 - 7))
     layer, pad = _text("ZAUN // UNDERCITY", small, MUTED, spacing=4)
     _put(canvas, layer, (SX0 + 46 - pad, SY0 + SAFE_H - 66 - pad))
-    layer, pad = _text("MORE SHIMMER, EVERY GAME", small, MUTED, spacing=4)
+    layer, pad = _text(tr("MORE SHIMMER, EVERY GAME"), small, MUTED, spacing=4)
     _put(
         canvas, layer, (SX0 + SAFE_W - 46 - (layer.width - 2 * pad) - pad, SY0 + SAFE_H - 66 - pad)
     )

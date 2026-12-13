@@ -41,6 +41,8 @@ from sqlalchemy.orm import Session, selectinload
 
 from highlights.config import Settings
 from highlights.ddragon import DataDragon
+from highlights.i18n import HASHTAGS, SHORT_TAGS, lang, long_date, tr
+from highlights.i18n import tags as fill_tags
 from highlights.models import (
     AccountStatus,
     Match,
@@ -131,7 +133,13 @@ def short_path(s: Short) -> Path:
 
 
 def play_name(kills: int) -> str:
+    """ "triple kill", for the panel and the logs."""
     return MULTI_KILLS.get(kills, MULTI_KILLS[5]).lower()
+
+
+def viewer_play_name(kills: int) -> str:
+    """As play_name, in the channel's language ("doble kill", "pentakill")."""
+    return tr(MULTI_KILLS.get(kills, MULTI_KILLS[5])).lower()
 
 
 # -- picking ---------------------------------------------------------------------------
@@ -777,15 +785,23 @@ def make_short(
 
 def short_title(facts: GameFacts, kills: int) -> str:
     """ "tyler1's triple kill on Draven #shorts". Nothing about who won."""
-    return f"{facts.streamer}'s {play_name(kills)} on {facts.champion} #shorts"[:100]
+    play = viewer_play_name(kills)
+    return tr("{streamer}'s {play} on {champion} #shorts").format(
+        streamer=facts.streamer,
+        play=play,
+        Play=play[:1].upper() + play[1:],
+        champion=facts.champion,
+    )[:100]
 
 
 def recap_title(facts: GameFacts) -> str:
-    return f"{facts.streamer}'s {facts.champion} full game recap #shorts"[:100]
+    return tr("{streamer}'s {champion} full game recap #shorts").format(
+        streamer=facts.streamer, champion=facts.champion
+    )[:100]
 
 
 def _hashtag(text: str) -> str:
-    return "#" + re.sub(r"[^0-9A-Za-z]", "", text)
+    return "#" + re.sub(r"[\W_]", "", text)  # letters (ñ, é too) and digits
 
 
 def short_description(
@@ -797,38 +813,46 @@ def short_description(
 ) -> str:
     """No result and no K/D/A, as for the videos. `full_game`: the game's video, if it's
     public by the time the Short is; `more`: the streamer's playlist."""
+    play = viewer_play_name(kills)
+    first = (
+        "{streamer}'s full game recap on {champion} {position} ({queue}, {day})."
+        if recap
+        else "{streamer}'s {play} on {champion} {position} ({queue}, {day})."
+    )
     lines = [
-        (
-            f"{facts.streamer}'s full game recap on {facts.champion} {facts.position} "
-            if recap
-            else f"{facts.streamer}'s {play_name(kills)} on {facts.champion} {facts.position} "
-        )
-        + f"({facts.queue}, {facts.day.day} {facts.day:%B %Y}).",
+        tr(first).format(
+            streamer=facts.streamer,
+            play=play,
+            Play=play[:1].upper() + play[1:],
+            champion=facts.champion,
+            position=facts.position,
+            queue=facts.queue,
+            day=long_date(facts.day),
+        ),
         "",
     ]
     if full_game:
-        lines.append(f"The whole game: {full_game}")
+        lines.append(tr("The whole game: {url}").format(url=full_game))
     if more:
-        lines.append(f"More {facts.streamer} highlights: {more}")
-    lines += [f"{facts.streamer} on Twitch: https://www.twitch.tv/{facts.login}", ""]
-    tags = ("shorts", "LeagueOfLegends", facts.streamer, facts.champion)
+        lines.append(
+            tr("More {streamer} highlights: {url}").format(streamer=facts.streamer, url=more)
+        )
+    url = f"https://www.twitch.tv/{facts.login}"
+    lines += [tr("{streamer} on Twitch: {url}").format(streamer=facts.streamer, url=url), ""]
+    tags = ("shorts", *HASHTAGS.get(lang(), HASHTAGS["en"]), facts.streamer, facts.champion)
     lines.append(" ".join(_hashtag(t) for t in tags))
     return "\n".join(lines)
 
 
 def short_tags(facts: GameFacts, kills: int, recap: bool = False) -> list[str]:
-    play = "game recap" if recap else play_name(kills)
-    candidates = [
-        facts.streamer,
-        facts.login,
-        f"{facts.streamer} {play}",
-        facts.champion,
-        f"{facts.champion} {play}",
-        "League of Legends",
-        "LoL",
-        "shorts",
-        "League of Legends shorts",
-    ]
+    play = tr("game recap") if recap else viewer_play_name(kills)
+    candidates = fill_tags(
+        SHORT_TAGS.get(lang(), SHORT_TAGS["en"]),
+        streamer=facts.streamer,
+        login=facts.login,
+        champion=facts.champion,
+        play=play,
+    )
     tags: list[str] = []
     seen: set[str] = set()
     used = 0

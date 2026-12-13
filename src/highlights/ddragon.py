@@ -2,7 +2,8 @@
 champions, items, summoner spells and runes.
 
 Everything is cached under the data directory: the lists for a day (they change with
-patches), images for good.
+patches), images for good. Names come in the channel's language (see i18n.py), as in the
+game client.
 """
 
 import json
@@ -17,8 +18,17 @@ LIST_MAX_AGE_S = 24 * 3600
 
 
 class DataDragon:
-    def __init__(self, cache_dir: Path, client: httpx.Client | None = None) -> None:
+    def __init__(
+        self, cache_dir: Path, client: httpx.Client | None = None, locale: str | None = None
+    ) -> None:
         self.cache_dir = cache_dir
+        if locale is None:
+            from highlights.i18n import DDRAGON_LOCALES, lang
+
+            locale = DDRAGON_LOCALES.get(lang(), "en_US")
+        self.locale = locale
+        # Lists in another language are cached apart ("items" is en_US, as it always was).
+        self._suffix = "" if locale == "en_US" else f"_{locale}"
         self._client = client or httpx.Client(timeout=30, follow_redirects=True)
         self._lists: dict[str, Any] = {}
 
@@ -61,7 +71,10 @@ class DataDragon:
 
     def champion_names(self) -> dict[str, str]:
         """Data Dragon id -> display name, e.g. "MonkeyKing" -> "Wukong"."""
-        data = self._list("champions", f"{BASE}/cdn/{self.version}/data/en_US/champion.json")
+        data = self._list(
+            "champions" + self._suffix,
+            f"{BASE}/cdn/{self.version}/data/{self.locale}/champion.json",
+        )
         return {c["id"]: c["name"] for c in data["data"].values()}
 
     def champion_id(self, riot_name: str) -> str:
@@ -91,7 +104,10 @@ class DataDragon:
     # -- items, summoner spells, runes ------------------------------------------------
 
     def _items(self) -> dict[str, Any]:
-        return self._list("items", f"{BASE}/cdn/{self.version}/data/en_US/item.json")["data"]
+        return self._list(
+            "items" + self._suffix,
+            f"{BASE}/cdn/{self.version}/data/{self.locale}/item.json",
+        )["data"]
 
     def item_name(self, item_id: int) -> str | None:
         item = self._items().get(str(item_id)) if item_id else None
@@ -110,7 +126,10 @@ class DataDragon:
 
     def _spell(self, spell_key: int) -> dict[str, Any] | None:
         """Summoner spell by match-v5 id (4 = Flash, ...)."""
-        data = self._list("summoners", f"{BASE}/cdn/{self.version}/data/en_US/summoner.json")
+        data = self._list(
+            "summoners" + self._suffix,
+            f"{BASE}/cdn/{self.version}/data/{self.locale}/summoner.json",
+        )
         return next((s for s in data["data"].values() if s["key"] == str(spell_key)), None)
 
     def spell_name(self, spell_key: int) -> str | None:
@@ -127,7 +146,10 @@ class DataDragon:
 
     def _runes(self) -> dict[int, tuple[str, str]]:
         """Rune and rune tree ids -> (name, icon path on the CDN)."""
-        trees = self._list("runes", f"{BASE}/cdn/{self.version}/data/en_US/runesReforged.json")
+        trees = self._list(
+            "runes" + self._suffix,
+            f"{BASE}/cdn/{self.version}/data/{self.locale}/runesReforged.json",
+        )
         runes = {}
         for tree in trees:
             runes[tree["id"]] = (tree["name"], tree["icon"])

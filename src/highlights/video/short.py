@@ -28,6 +28,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
 
+from highlights.i18n import channel_name, lang, tr
 from highlights.video.cards import (
     GLASS,
     HOT,
@@ -79,8 +80,6 @@ CAPTION_H = 80  # a caption's height (capitals, with their outline and shadow)
 BAND_PAD = 18  # room kept over and under the score panel and captions, in the band
 BRAND_MIN = 104  # the band with the channel's name at the bottom is at least this tall
 LOGO = 72  # the channel's picture in it
-CHANNEL = "SHIMMER ADDICT"
-TAGLINE = "THE BEST FROM LEAGUE OF LEGENDS STREAMS"
 SCORE_OUT_W = 672  # the game's score panel is shown this wide at most...
 SCORE_MAX_ZOOM = 1.92  # ...and blown up no more than this
 SCORE_ROUND = 0.3  # its corners' radius, as a share of its height
@@ -390,8 +389,14 @@ def transcribe(video: Path, start: float, length: float, models: Path) -> list[W
     model = WhisperModel(
         WHISPER_MODEL, device="cpu", compute_type="int8", download_root=str(models / "whisper")
     )
+    # A Spanish channel's streamers speak Spanish: said so, Whisper doesn't take them for
+    # another language now and then. The English channel lets it detect, as it always did.
     segments, _ = model.transcribe(
-        audio, word_timestamps=True, vad_filter=True, condition_on_previous_text=False
+        audio,
+        language="es" if lang() == "es" else None,
+        word_timestamps=True,
+        vad_filter=True,
+        condition_on_previous_text=False,
     )
     words = []
     for seg in segments:
@@ -522,8 +527,9 @@ def brand(fonts: Fonts, logo: Path | None) -> Image.Image:
     """The channel's picture, name and tagline, side by side, as on the videos' title
     card."""
     dark = {"glow": VOID, "radius": 6, "strength": 1.4}  # readable on a bright blur
-    name, pad = _text(CHANNEL, _font(str(fonts.bold), 40), WHITE, spacing=5, **dark)
-    line, line_pad = _text(TAGLINE, _font(str(fonts.mono), 22), MUTED, spacing=2, **dark)
+    name, pad = _text(channel_name().upper(), _font(str(fonts.bold), 40), WHITE, spacing=5, **dark)
+    tagline = tr("THE BEST FROM LEAGUE OF LEGENDS STREAMS")
+    line, line_pad = _text(tagline, _font(str(fonts.mono), 22), MUTED, spacing=2, **dark)
     icon = _round_icon(logo, LOGO, SHIMMER, ring_width=3) if logo else None
     ring = (icon.width - LOGO) // 2 if icon else 0
     text_x = LOGO + 26 if icon else 0

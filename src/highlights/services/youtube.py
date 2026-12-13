@@ -35,6 +35,8 @@ from sqlalchemy.orm import Session, selectinload
 from highlights import progress
 from highlights.config import Holidays, Settings, Slot, parse_holidays, parse_slots
 from highlights.ddragon import DataDragon
+from highlights.i18n import VIDEO_TAGS, YOUTUBE_LANGUAGES, lang, tr
+from highlights.i18n import tags as fill_tags
 from highlights.models import (
     Job,
     JobStatus,
@@ -65,7 +67,6 @@ from highlights.youtube import (
 log = logging.getLogger(__name__)
 
 CATEGORY_GAMING = "20"
-LANGUAGE = "en"
 PACIFIC = ZoneInfo("America/Los_Angeles")  # YouTube's days and quota run on Pacific time
 SLOT_LEAD = timedelta(hours=1)  # a new publish time is at least this far ahead
 MIN_LEAD = timedelta(minutes=20)  # closer than this when the upload starts: the next one
@@ -558,19 +559,14 @@ def unqueue(session: Session, render: Render) -> bool:
 
 
 def video_tags(facts: GameFacts) -> list[str]:
-    candidates = [
-        facts.streamer,
-        facts.login,
-        f"{facts.streamer} highlights",
-        facts.champion,
-        f"{facts.champion} {facts.position}",
-        f"{facts.champion} vs {facts.enemy}" if facts.enemy else "",
-        "League of Legends",
-        "LoL",
-        "stream highlights",
-        "League of Legends highlights",
-        f"{facts.champion} gameplay",
-    ]
+    candidates = fill_tags(
+        VIDEO_TAGS.get(lang(), VIDEO_TAGS["en"]),
+        streamer=facts.streamer,
+        login=facts.login,
+        champion=facts.champion,
+        position=facts.position,
+        enemy=facts.enemy,
+    )
     tags: list[str] = []
     seen: set[str] = set()
     used = 0
@@ -593,8 +589,8 @@ def snippet(v: YouTubeVideo) -> dict[str, Any]:
         "description": v.description,
         "tags": list(v.tags or []),
         "categoryId": CATEGORY_GAMING,
-        "defaultLanguage": LANGUAGE,
-        "defaultAudioLanguage": LANGUAGE,
+        "defaultLanguage": YOUTUBE_LANGUAGES.get(lang(), "en"),
+        "defaultAudioLanguage": YOUTUBE_LANGUAGES.get(lang(), "en"),
     }
 
 
@@ -821,7 +817,7 @@ def add_to_playlist(client: YouTubeClient, account: YouTubeAccount, v: YouTubeVi
     if not v.video_id or v.render is None:
         return
     streamer = v.render.player_game.account.streamer
-    title = f"{streamer.display_name} Stream Highlights"
+    title = tr("{streamer} Stream Highlights").format(streamer=streamer.display_name)
     for attempt in range(2):
         playlist_id = (account.playlists or {}).get(streamer.twitch_login)
         if not playlist_id:
@@ -830,8 +826,10 @@ def add_to_playlist(client: YouTubeClient, account: YouTubeAccount, v: YouTubeVi
                 None,
             ) or client.create_playlist(
                 title,
-                f"{streamer.display_name}'s League of Legends games, from the stream: "
-                "the kills, the fights and the end of every game.",
+                tr(
+                    "{streamer}'s League of Legends games, from the stream: the kills, the "
+                    "fights and the end of every game."
+                ).format(streamer=streamer.display_name),
             )
             account.playlists = {**(account.playlists or {}), streamer.twitch_login: playlist_id}
         try:

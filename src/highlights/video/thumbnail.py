@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageOps
 
+from highlights.i18n import channel_name, tr
 from highlights.video.cards import (
     GLASS,
     HEX,
@@ -100,7 +101,8 @@ def _label(img: Image.Image, text: str, fonts: Fonts, x: float, y: float) -> Non
 
 def _patch_chip(img: Image.Image, patch: str, fonts: Fonts) -> None:
     """The patch, top right, on a dark chip so it reads over bright art."""
-    layer, pad = _text(f"PATCH {patch}", _font(str(fonts.mono), 38), WHITE, spacing=4)
+    text = tr("PATCH {patch}").format(patch=patch)
+    layer, pad = _text(text, _font(str(fonts.mono), 38), WHITE, spacing=4)
     tw = layer.width - 2 * pad
     x, y = W - M - tw, 78
     chip = Image.new("RGBA", (tw + 44, 66), (0, 0, 0, 0))
@@ -122,14 +124,14 @@ def make_thumbnail(info: ThumbnailInfo, fonts: Fonts, out: Path) -> None:
     # The channel, top left; the patch, top right.
     if info.logo:
         _put(img, _round_icon(info.logo, 64, SHIMMER, ring_width=3), (M - 12, 58))
-    layer, pad = _text("SHIMMER ADDICT", _font(str(f.bold), 42), WHITE, spacing=6)
+    layer, pad = _text(channel_name().upper(), _font(str(f.bold), 42), WHITE, spacing=6)
     _put(img, layer, (M + 86 - pad, 76 - pad))
     if info.patch:
         _patch_chip(img, info.patch, f)
 
     # The headline: date, the streamer, the neon line.
     top = 214
-    kicker = f"STREAM HIGHLIGHTS // {short_date(info.day)}"
+    kicker = tr("STREAM HIGHLIGHTS // {day}").format(day=short_date(info.day))
     layer, pad = _shadowed(kicker, _font(str(f.mono), 46), HOT, spacing=6)
     _put(img, layer, (M - pad, top - pad))
     name = info.streamer.upper()
@@ -172,7 +174,7 @@ def make_thumbnail(info: ThumbnailInfo, fonts: Fonts, out: Path) -> None:
     # The loadout: keystone and secondary tree, summoner spells, final build.
     y = row + 128 + 92
     x = M
-    _label(img, "RUNES", f, x, y - 44)
+    _label(img, tr("RUNES"), f, x, y - 44)
     if info.keystone:
         _put(img, _round_icon(info.keystone, 96, HOT, ring_width=3), (x - 12, y - 12))
         if info.secondary_tree:
@@ -183,13 +185,13 @@ def make_thumbnail(info: ThumbnailInfo, fonts: Fonts, out: Path) -> None:
             )
     x += 96 + 70
     if info.spells:
-        _label(img, "SPELLS", f, x, y - 44)
+        _label(img, tr("SPELLS"), f, x, y - 44)
         for spell in info.spells[:2]:
             _put(img, _slot(spell, 84, HEX, pad=8), (x - 8, y + 6 - 8))
             x += 84 + 12
         x += 50
     if any(info.items):
-        _label(img, "BUILD", f, x, y - 44)
+        _label(img, tr("BUILD"), f, x, y - 44)
         for i, item in enumerate(info.items):
             if i == len(info.items) - 1:
                 x += 14  # the trinket sits apart
