@@ -52,6 +52,12 @@ GAP = 4  # pixels a thickened line may skip (where something covers it)
 EXACT_GAP = 12  # ...and a line on its exact row, which zigzags off it
 MIN_FILL = 0.5  # share of its length a line on its exact row must be drawn over
 SIDE_FILL = 0.9  # a still vertical line over this share of the webcam's height is a side
+# A webcam without a frame of its own (Werlyb's) has borders only where the picture meets the
+# game, broken where their colours match. When the borders found make a box too big for a
+# webcam, they're looked for again jumping gaps this wide, on lines drawn over this share.
+WIDE_GAP = 24
+WIDE_FILL = 0.8
+MAX_W, MAX_H = 0.5, 0.6  # a webcam is at most this share of the screen's width and height
 # A webcam in a corner, found without a face: its size as a share of the screen's...
 CORNER_W = (0.15, 0.45)
 CORNER_H = (0.15, 0.5)
@@ -215,7 +221,9 @@ def _longest(edges: np.ndarray, face: Box, rows, gap: int, fill: float = 0.0):
     return best
 
 
-def _border(raw: np.ndarray, face: Box, rows) -> tuple[int, int, int] | None:
+def _border(
+    raw: np.ndarray, face: Box, rows, gap: int = GAP, fill: float = 0.0
+) -> tuple[int, int, int] | None:
     """The webcam's top (or bottom) border among `rows`, read two ways.
 
     With every line thickened by a pixel, a border that zigzags between two rows (a camera
@@ -224,7 +232,7 @@ def _border(raw: np.ndarray, face: Box, rows) -> tuple[int, int, int] | None:
     row it doesn't, but there it needs bigger gaps jumped, which can carry it on into a
     pattern next to it (Nemesis's minimap frame). Each overshoots where the other doesn't:
     the border ends where the first of the two ends. (row, left end, right end)"""
-    thick = _longest(_thick(raw), face, rows, GAP)
+    thick = _longest(_thick(raw), face, rows, gap, fill)
     if thick is None:
         return None
     y = thick[0]
@@ -234,24 +242,43 @@ def _border(raw: np.ndarray, face: Box, rows) -> tuple[int, int, int] | None:
     return y, max(thick[1], exact[1]), min(thick[2], exact[2])
 
 
-def _find_box(face: Box, raw: np.ndarray) -> Box:
+def _find_box(face: Box, raw: np.ndarray, wide: bool = False) -> Box:
     """The webcam around the face: its top and bottom borders are the longest still lines
     above and below the face, and where they end are its left and right edges (an edge in
-    the streamer's room doesn't stop them). A border that isn't there is the screen's edge."""
+    the streamer's room doesn't stop them). A border that isn't there is the screen's edge.
+    A box too big for a webcam: the borders are looked for again with wide gaps (see
+    WIDE_GAP), and that box is kept if it's a webcam's size."""
     h, w = raw.shape
     size = max(face.w, face.h)
     gap, reach = round(MIN_GAP * size), round(MAX_REACH * size)
-    top = _border(raw, face, range(face.y - gap, max(-1, face.y - reach), -1))
-    bottom = _border(raw, face, range(face.bottom + gap, min(h, face.bottom + reach)))
+    jump, fill = (WIDE_GAP, WIDE_FILL) if wide else (GAP, 0.0)
+    top = _border(raw, face, range(face.y - gap, max(-1, face.y - reach), -1), jump, fill)
+    bottom = _border(raw, face, range(face.bottom + gap, min(h, face.bottom + reach)), jump, fill)
     ends = [b for b in (top, bottom) if b is not None]
     if not ends:
-        return Box(0, 0, w, h)
+        box = Box(0, 0, w, h)
+        return box if wide else _wider(face, raw, box)
     # Both found: the inner ends (a border may run on into an overlay next to it).
     left = max(b[1] for b in ends)
     right = min(b[2] for b in ends)
     y0 = top[0] + 1 if top else 0
     y1 = bottom[0] if bottom else h
-    return _sides(raw, face, Box(left, y0, right - left + 1, y1 - y0))
+    box = _sides(raw, face, Box(left, y0, right - left + 1, y1 - y0))
+    return box if wide else _wider(face, raw, box)
+
+
+def _fits(box: Box, raw: np.ndarray) -> bool:
+    h, w = raw.shape
+    return box.w <= MAX_W * w and box.h <= MAX_H * h
+
+
+def _wider(face: Box, raw: np.ndarray, box: Box) -> Box:
+    """`box`, or if it's too big for a webcam, the one found jumping wide gaps (if that
+    one isn't)."""
+    if _fits(box, raw):
+        return box
+    wide = _find_box(face, raw, wide=True)
+    return wide if _fits(wide, raw) else box
 
 
 def _sides(raw: np.ndarray, face: Box, box: Box) -> Box:
