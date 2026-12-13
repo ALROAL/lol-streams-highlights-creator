@@ -1008,9 +1008,12 @@ def youtube_stats(
 
 
 def short_label(s: Short) -> str:
+    from highlights.models import ShortKind
     from highlights.services.shorts import play_name
 
     pg = s.player_game
+    if s.kind == ShortKind.RECAP:
+        return f"{pg.account.streamer.display_name}'s {pg.champion} game recap ({pg.match_id})"
     return (
         f"{pg.account.streamer.display_name}'s {play_name(s.kills)} on {pg.champion} "
         f"({pg.match_id} at {hms(s.t)})"

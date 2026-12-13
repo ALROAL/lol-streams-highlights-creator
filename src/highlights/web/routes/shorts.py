@@ -78,6 +78,7 @@ def shorts_page(request: Request, session: SessionDep, tab: str = "upcoming", pa
         play_name=play_name,
         tz=yt.Schedule.for_shorts(settings).tz,
         schedule=yt.Schedule.for_shorts(settings).summary(),
+        recap_schedule=yt.Schedule.for_recaps(settings).summary(),
         tab=tab,
         tabs=TABS,
         page=page,

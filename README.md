@@ -58,7 +58,7 @@ cleanup** (Settings → Automation):
 
 ### Shorts
 
-A Short is one play, 1080x1920: the streamer's webcam on top, then the game's score
+A Short is either one play or a whole-game recap, 1080x1920: the streamer's webcam on top, then the game's score
 panel and what the streamer says as captions (the word being said lit up) on a blurred
 band just tall enough for them, then the game following their champion (70% of the
 screen's width, so the whole fight is in it), the game's HUD (abilities and all), and
@@ -69,18 +69,36 @@ the channel's picture and name on a band like the first, with the rest of the he
   get a video. Plays in a game's last minute are left out (they'd show who won). For
   these, sync also fetches the timeline of every game with a multi-kill and checks it
   against the in-game clock.
-- **When:** at their own times, between the videos' (5 a day: weekdays 10:30, 13:30,
-  16:30, 19:30, 22:30; Settings → Shorts, with the YouTube time zone and holidays).
-  **shorts pick** fills each one 1 to 2 hours before it, as the videos are, from games
+- **Game recaps:** a game worth a video (Lowest score) can also get a 1 to 2.5 minute
+  Short of the whole game: kills from the laning phase (the first 14 minutes, up to 60 s
+  of it), then the mid and late game's fights, in game order, and always the end: the
+  nexus falling and the 20 s before it, or the game's last fight if it's just before (40 s
+  at most), then the victory or defeat banner. Only kills the streamer
+  is in (their kills, assists and deaths) are on their screen; anyone's kills less than
+  20 s apart make a fight. Each part shows the streamer's moments in it, from 8 s before
+  to 4 s after (30 s at most), and the parts worth the most are kept: 3 points a kill, 1.5
+  an assist, 0.5 a death, 0.75 for each kill of the fight. Parts where the streamer only
+  dies are used only to reach a minute, and parts muted on Twitch are left out (no recap
+  if the end is muted). **shorts make** downloads each part, checks its clock and
+  joins them (hard cuts). A game can get both a recap and a best-play Short.
+- **When:** each kind at its own times, between the videos' (Settings → Shorts, with the
+  YouTube time zone and holidays):
+  - best plays, 5 a day: weekdays 10:30, 13:30, 16:30, 19:30, 22:30; weekends 10:00,
+    12:00, 15:30, 18:30, 21:30;
+  - game recaps, 3 a day on weekdays (11:15, 14:15, 20:15) and 5 at weekends (10:45,
+    13:30, 16:15, 19:30, 22:30).
+
+  **shorts pick** fills each time 1 to 2 hours before it, as the videos are, from games
   that ended at most 36 hours before it (an older one only when there's none), newest
-  plays first; a triple kill counts as 12 hours newer than a double, and a streamer who
-  just had one waits.
-  One Short per game.
-- **Making one** (about half a minute): **shorts make** downloads the play's minute from
+  first; a triple kill counts as 12 hours newer than a double, and a streamer who just
+  had one waits. Recaps go to games without a long video first (one with a video counts
+  as 12 hours older), and never before the game's video is public, so its description
+  links to it. A game's recap and best play go public at least 12 hours apart.
+- **Making one:** **shorts make** downloads the play's minute or the selected recap clips from
   the broadcast and checks its clock, finds the webcam, HUD and score panel on 24 frames
   taken across the game (a face detector, then the screen's still edges), follows the
   champion by its health bar, writes the captions with faster-whisper (run on this
-  computer) and renders it to `data/shorts/<streamer>/`. A Short shows from 12 s before
+  computer) and renders it to `data/shorts/<streamer>/`. A play Short shows from 12 s before
   the streak's first kill to 5 s after its last (20 to 45 s), then, like the videos'
   clips, starts up to 3 s earlier and goes on up to 12 s longer while the streamer is
   talking, so their reaction isn't cut off (60 s at most). A face the detector can't see (a

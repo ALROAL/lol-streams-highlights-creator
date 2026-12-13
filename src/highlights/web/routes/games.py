@@ -148,7 +148,8 @@ def game_page(request: Request, session: SessionDep, pg_id: int):
     teams = {}
     for p in participants:
         teams.setdefault(p.get("teamId"), []).append(p)
-    moments = [Moment.from_dict(d) for d in pg.moments or []]
+    # Everyone's kills (RECAP_KILL, for the recap Shorts' fights) aren't the player's moments.
+    moments = [Moment.from_dict(d) for d in pg.moments or [] if d["kind"] != "RECAP_KILL"]
     groups = to_groups(moments)
     others = list(
         session.scalars(

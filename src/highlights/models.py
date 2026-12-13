@@ -108,6 +108,11 @@ class ShortStatus(enum.StrEnum):
     FAILED = "failed"
 
 
+class ShortKind(enum.StrEnum):
+    PLAY = "play"
+    RECAP = "recap"
+
+
 class UploadStatus(enum.StrEnum):
     QUEUED = "queued"  # waiting for the upload job
     UPLOADING = "uploading"  # being sent; a new job resumes where it stopped
@@ -379,6 +384,8 @@ class Short(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     player_game_id: Mapped[int] = mapped_column(ForeignKey("player_games.id", ondelete="CASCADE"))
+    kind: Mapped[ShortKind] = mapped_column(_enum(ShortKind), default=ShortKind.PLAY)
+    intervals: Mapped[list[dict[str, float]] | None] = mapped_column(JSONB)
     # The play: its last kill and how many, and the part of the game shown (in-game s).
     t: Mapped[float]
     kills: Mapped[int]
@@ -414,7 +421,10 @@ class Short(Base):
     player_game: Mapped[PlayerGame] = relationship(back_populates="shorts")
     youtube: Mapped["YouTubeVideo | None"] = relationship(back_populates="short")
 
-    __table_args__ = (UniqueConstraint("player_game_id", "t"), Index(None, "slot_at"))
+    __table_args__ = (
+        UniqueConstraint("player_game_id", "kind", "t", name="uq_shorts_player_game_kind_t"),
+        Index(None, "slot_at"),
+    )
 
 
 class YouTubeAccount(Base):

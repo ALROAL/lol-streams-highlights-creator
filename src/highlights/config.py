@@ -403,10 +403,10 @@ class Settings(BaseSettings):
     shorts_times_weekdays: str = _field(
         "10:30, 13:30, 16:30, 19:30, 22:30",
         "Shorts",
-        "When Shorts go public from Monday to Friday, one each (brackets: extra, as for the "
-        "videos). Shorts are a game's best play: a triple kill or more, or a double kill in "
-        "the first 9 minutes, from any recent game on stream. The shorts pick step fills the "
-        "free times of the next 12 hours; they use the YouTube time zone and holidays.",
+        "When the best-play Shorts go public from Monday to Friday, one each (brackets: extra, "
+        "as for the videos). A best play is a triple kill or more, or a double kill in the "
+        "first 9 minutes, from any recent game on stream. The shorts pick step fills each "
+        "time 1 to 2 hours before it; they use the YouTube time zone and holidays.",
     )
     shorts_times_weekends: str = _field(
         "10:00, 12:00, 15:30, 18:30, 21:30",
@@ -417,6 +417,23 @@ class Settings(BaseSettings):
         "10:30, 13:30, 16:00, 18:00, 20:00",
         "Shorts",
         "When Shorts go public on the holidays of the YouTube settings.",
+    )
+    recap_times_weekdays: str = _field(
+        "11:15, 14:15, 20:15",
+        "Shorts",
+        "When the game recaps (1 to 2.5 minute Shorts of a whole game) go public from Monday "
+        "to Friday, one each. Games without a long video go first; a game's recap goes "
+        "public after its video, and at least 12 hours from its best-play Short.",
+    )
+    recap_times_weekends: str = _field(
+        "10:45, 13:30, 16:15, 19:30, 22:30",
+        "Shorts",
+        "When the game recaps go public on Saturday and Sunday.",
+    )
+    recap_times_holidays: str = _field(
+        "11:15, 14:15, 16:45, 18:45, 22:00",
+        "Shorts",
+        "When the game recaps go public on the holidays of the YouTube settings.",
     )
 
     schedule_hours: float = _field(
@@ -479,6 +496,9 @@ class Settings(BaseSettings):
         "shorts_times_weekdays",
         "shorts_times_weekends",
         "shorts_times_holidays",
+        "recap_times_weekdays",
+        "recap_times_weekends",
+        "recap_times_holidays",
     )
     @classmethod
     def _times(cls, value: str) -> str:

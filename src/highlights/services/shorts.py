@@ -1,24 +1,29 @@
-"""YouTube Shorts: a game's best play, 1080x1920, with the streamer's webcam on top and
-their words as captions (video/short.py).
+"""YouTube Shorts: a game's best play or 1 to 2 minute game recap, 1080x1920, with the
+streamer's webcam on top and their words as captions (video/short.py).
 
 The plays (moments.short_plays): a triple kill or more at any time, or a double kill in
 the first 9 minutes, from any recent game checked on stream, not only the ones that get a
 video. Plays in a game's last minute are left out: they'd show who won.
 
-Shorts go out at their own publish times (the Shorts settings, between the videos'). The
-shorts pick step fills each one as late as it can, 1 to 2 hours before it when the
+Both kinds go out at their own publish times (the Shorts settings, between the videos').
+The shorts pick step fills each slot as late as it can, 1 to 2 hours before it when the
 pipeline runs every hour (youtube.pick_window), with a play from a game that ended at most
 pick_fresh_h hours before it (an older one only when there's none): newest plays first, a
-bigger play counting as newer and a streamer who just had one waiting, one Short per game;
-each pick keeps its time (slot_at) until it's uploaded with it. shorts make downloads the play's
-minute from the broadcast, finds the webcam, HUD and score panel on frames taken across
-the game, and renders it. It's approved as the videos are (review_videos), and the youtube
-upload step sends it, scheduled for its time.
+bigger play counting as newer (a recap counts as a double kill) and a streamer who just had
+one waiting, one Short of each kind per game; each pick keeps its time (slot_at) until it's
+uploaded with it. shorts make downloads the play's minute (or each part of a recap, joined)
+from the broadcast, finds the webcam, HUD and score panel on frames taken across the game,
+and renders it. It's approved as the videos are (review_videos), and the youtube upload
+step sends it, scheduled for its time.
+
+The recaps (moments.recap_parts), of games worth a video: the laning phase's kills, the
+later fights the streamer is in and the end of the game, 1 to 2.5 minutes in all.
 """
 
 import logging
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 from collections import Counter
@@ -45,13 +50,14 @@ from highlights.models import (
     ReviewStatus,
     RiotAccount,
     Short,
+    ShortKind,
     ShortStatus,
     Streamer,
     UploadStatus,
     YouTubeAccount,
     YouTubeVideo,
 )
-from highlights.moments import Moment, Play, short_plays
+from highlights.moments import Moment, Play, recap_parts, short_plays
 from highlights.services import youtube as yt
 from highlights.services.downloads import DownloadError, check_disk
 from highlights.services.render import (
@@ -75,6 +81,8 @@ STUCK_AFTER = timedelta(days=1)  # a pick not made by then is given up
 MIX_WINDOW = timedelta(days=7)  # the streamer mix is kept over this period
 BURST_WINDOW = timedelta(hours=24)  # a streamer's Shorts in this period count again
 KILL_H = 12.0  # hours newer per kill above a double
+WITH_VIDEO_H = 12.0  # a recap of a game with a long video counts as this much older
+SAME_GAME_GAP = timedelta(hours=12)  # a game's recap and best play go public this far apart
 MIN_EXCESS = -1.0  # being under one's share helps this much at most
 MAX_ATTEMPTS = 3
 RETRY_AFTER = timedelta(minutes=30)
@@ -116,7 +124,10 @@ def models_dir(settings: Settings) -> Path:
 def short_path(s: Short) -> Path:
     """Where a Short goes, relative to the data directory."""
     pg = s.player_game
-    return Path("shorts") / pg.account.streamer.twitch_login / f"{pg.match_id}_{s.t:.0f}.mp4"
+    suffix = "_recap" if s.kind == ShortKind.RECAP else ""
+    return (
+        Path("shorts") / pg.account.streamer.twitch_login / f"{pg.match_id}_{s.t:.0f}{suffix}.mp4"
+    )
 
 
 def play_name(kills: int) -> str:
@@ -152,14 +163,23 @@ class ShortPick:
     age_h: float
     effective_h: float
     stale: bool = False  # older than pick_fresh_h at its time: there was nothing newer
+    kind: ShortKind = ShortKind.PLAY
+    intervals: list[tuple[float, float]] | None = None
 
     def describe(self, tz) -> str:
         pg = self.game
         note = " (nothing fresher to pick)" if self.stale else ""
+        if self.kind == ShortKind.RECAP and self.intervals:
+            seconds = sum(b - a for a, b in self.intervals)
+            what = (
+                f"{pg.champion} game recap ({len(self.intervals)} parts, {seconds:.0f} s, "
+                f"{self.play.kills} kills)"
+            )
+        else:
+            what = f"{play_name(self.play.kills)} on {pg.champion} at {_clock(self.play.t)}"
         return (
             f"{self.slot.astimezone(tz):%a %b %d %H:%M}  {pg.account.streamer.display_name}'s "
-            f"{play_name(self.play.kills)} on {pg.champion} at {_clock(self.play.t)}: game ended "
-            f"{self.age_h:.0f} h ago, counts as {self.effective_h:.0f} h{note}"
+            f"{what}: game ended {self.age_h:.0f} h ago, counts as {self.effective_h:.0f} h{note}"
         )
 
 
@@ -208,9 +228,13 @@ def no_webcam(session: Session, at: datetime) -> set[int]:
     }
 
 
-def candidates(session: Session, settings: Settings, at: datetime) -> list[tuple[PlayerGame, Play]]:
-    """Recent games checked on stream with a play worth a Short, from a match that has no
-    Short yet."""
+# A game, its play (for a recap: its last part and the streamer's kills), the kind of
+# Short and, for a recap, its parts.
+Candidate = tuple[PlayerGame, Play, ShortKind, list[tuple[float, float]] | None]
+
+
+def candidates(session: Session, settings: Settings, at: datetime) -> list[Candidate]:
+    """Recent checked games with an unmade best-play Short or game recap."""
     query = (
         select(PlayerGame)
         .join(RiotAccount)
@@ -222,7 +246,6 @@ def candidates(session: Session, settings: Settings, at: datetime) -> list[tuple
             PlayerGame.offset_source == OffsetSource.CLOCK,
             PlayerGame.vod_id.is_not(None),
             PlayerGame.moments.is_not(None),
-            PlayerGame.largest_multi_kill >= 2,
             or_(PlayerGame.skip_reason.is_(None), PlayerGame.skip_reason != "remake"),
             Match.ended_at >= at - timedelta(hours=settings.pick_max_age_h),
         )
@@ -233,16 +256,35 @@ def candidates(session: Session, settings: Settings, at: datetime) -> list[tuple
         )
         .order_by(Match.ended_at.desc())
     )
-    done = set(session.scalars(select(PlayerGame.match_id).join(Short)))
+    done = {
+        (match_id, ShortKind(kind))
+        for match_id, kind in session.execute(select(PlayerGame.match_id, Short.kind).join(Short))
+    }
     skip = no_webcam(session, at)
     found = []
     for pg in session.scalars(query):
-        if pg.match_id in done or pg.account.streamer_id in skip:
+        if pg.account.streamer_id in skip:
             continue
-        play = best_play(pg)
-        if play is not None:
-            found.append((pg, play))
-            done.add(pg.match_id)  # two tracked players in one game: one Short is enough
+        if (pg.match_id, ShortKind.PLAY) not in done:
+            play = best_play(pg)
+            if play is not None:
+                found.append((pg, play, ShortKind.PLAY, None))
+                done.add((pg.match_id, ShortKind.PLAY))
+        if (pg.match_id, ShortKind.RECAP) not in done and pg.score >= settings.min_score:
+            vod, zero = pg.vod, pg.vod_offset_s  # a recap only of a game worth a video
+
+            def usable(a: float, b: float, vod=vod, zero=zero) -> bool:
+                return not vod.muted_overlap(zero + a, zero + b)
+
+            parts = recap_parts(
+                [Moment.from_dict(m) for m in pg.moments or []], pg.match.duration_s, usable
+            )
+            if parts:
+                play = Play(
+                    parts[-1].end, sum(p.kills for p in parts), parts[0].start, parts[-1].end
+                )
+                found.append((pg, play, ShortKind.RECAP, [(p.start, p.end) for p in parts]))
+                done.add((pg.match_id, ShortKind.RECAP))
     return found
 
 
@@ -282,8 +324,6 @@ def plan_short_picks(
     """Work out the picks (and new times for late ones) without saving anything."""
     at = at or yt.now()
     report = ShortPickReport()
-    schedule = yt.Schedule.for_shorts(settings)
-
     held = list(
         session.scalars(
             _loaded(
@@ -310,45 +350,84 @@ def plan_short_picks(
     }
     start, end = yt.pick_window(settings, at)
     report.window = (start, end)
-    ahead = list(schedule.slots(start, days=3))
-    free = [(t, extra) for t, extra, _ in ahead if t <= end and t not in taken]
-    for s, (t, _) in zip(sorted(late, key=lambda s: s.picked_at), free, strict=False):
-        report.replanned.append((s, t))
-        taken.add(t)
-    free = [(t, extra) for t, extra in free if t not in taken]
-    report.free_regular = sum(not extra for _, extra in free)
-    report.free_extra = sum(extra for _, extra in free)
 
     pool = candidates(session, settings, at)
     report.candidates = len(pool)
-    coming = sum(
-        1 for t, extra, _ in ahead if not extra and t <= at + yt.LOOKAHEAD and t not in taken
-    )
-    report.extras_used = sum(yt.is_fresh(pg, start, settings) for pg, _ in pool) > coming
     recent = [
         s
         for s in session.scalars(_loaded(select(Short).where(Short.picked_at >= at - MIX_WINDOW)))
         if s.id not in dead and short_state(s, at) in (WAITING, MADE)
     ]
-    mix = StreamerMix(recent, {pg.account.streamer_id for pg, _ in pool}, at)
+    mix = StreamerMix(recent, {c[0].account.streamer_id for c in pool}, at)
+    # When each game's Shorts go public, to keep a game's recap and best play apart.
+    game_times: dict[str, list[datetime]] = {}
+    for s in recent:
+        v = s.youtube
+        when = v.publish_at if v is not None and v.publish_at else s.slot_at
+        if when is not None and s.id not in late_ids:
+            game_times.setdefault(s.player_game.match_id, []).append(when)
 
     def age_h(pg: PlayerGame) -> float:
         return max(0.0, (at - pg.match.ended_at).total_seconds() / 3600)
 
-    def effective_h(pg: PlayerGame, play: Play) -> float:
-        return age_h(pg) - KILL_H * (play.kills - 2) + settings.pick_variety_h * mix.penalty(pg)
+    def effective_h(pg: PlayerGame, play: Play, kind: ShortKind = ShortKind.PLAY) -> float:
+        """A recap counts as a double kill (its kills are spread over the game), and as
+        older if the game has a long video: it would show the same game again."""
+        if kind == ShortKind.PLAY:
+            bonus = KILL_H * (play.kills - 2)
+        else:
+            bonus = -WITH_VIDEO_H if pg.slot_at is not None else 0.0
+        return age_h(pg) - bonus + settings.pick_variety_h * mix.penalty(pg)
 
-    for slot, extra in free:
-        fresh = [c for c in pool if yt.is_fresh(c[0], slot, settings)]
-        if not pool or (extra and (not report.extras_used or not fresh)):
-            continue
-        pg, play = min(fresh or pool, key=lambda c: (effective_h(*c), c[0].id))
-        report.picks.append(
-            ShortPick(pg, play, slot, age_h(pg), effective_h(pg, play), stale=not fresh)
+    def allowed(c: Candidate, slot: datetime) -> bool:
+        pg, _, kind, _ = c
+        if any(abs(slot - t) < SAME_GAME_GAP for t in game_times.get(pg.match_id, [])):
+            return False
+        # A recap goes public after the game's long video, whose description it links to.
+        return kind == ShortKind.PLAY or pg.slot_at is None or slot > pg.slot_at
+
+    for kind in (ShortKind.PLAY, ShortKind.RECAP):
+        schedule = yt.Schedule.for_short(settings, kind == ShortKind.RECAP)
+        ahead = [(t, extra) for t, extra, _ in schedule.slots(start, days=3)]
+        free = [(t, extra) for t, extra in ahead if t <= end and t not in taken]
+        mine = sorted((s for s in late if s.kind == kind), key=lambda s: s.picked_at)
+        for s, (t, _) in zip(mine, free, strict=False):
+            report.replanned.append((s, t))
+            taken.add(t)
+            game_times.setdefault(s.player_game.match_id, []).append(t)
+        free = [(t, extra) for t, extra in free if t not in taken]
+        report.free_regular += sum(not extra for _, extra in free)
+        report.free_extra += sum(extra for _, extra in free)
+        coming = sum(
+            1 for t, extra in ahead if not extra and t <= at + yt.LOOKAHEAD and t not in taken
         )
-        pool = [c for c in pool if c[0].match_id != pg.match_id]
-        mix.add(pg)
-        taken.add(slot)
+        extras = sum(c[2] == kind and yt.is_fresh(c[0], start, settings) for c in pool) > coming
+        report.extras_used = report.extras_used or extras
+
+        for slot, extra in free:
+            ok = [c for c in pool if c[2] == kind and allowed(c, slot)]
+            fresh = [c for c in ok if yt.is_fresh(c[0], slot, settings)]
+            if not ok or (extra and (not extras or not fresh)):
+                continue
+            pg, play, _, intervals = min(
+                fresh or ok, key=lambda c: (effective_h(c[0], c[1], kind), c[0].id)
+            )
+            report.picks.append(
+                ShortPick(
+                    pg,
+                    play,
+                    slot,
+                    age_h(pg),
+                    effective_h(pg, play, kind),
+                    stale=not fresh,
+                    kind=kind,
+                    intervals=intervals,
+                )
+            )
+            pool = [c for c in pool if not (c[0].id == pg.id and c[2] == kind)]
+            mix.add(pg)
+            taken.add(slot)
+            game_times.setdefault(pg.match_id, []).append(slot)
     return report
 
 
@@ -361,10 +440,12 @@ def apply_short_picks(session: Session, report: ShortPickReport, at: datetime) -
     for p in report.picks:
         s = Short(
             player_game=p.game,
+            kind=p.kind,
+            intervals=[{"start": a, "end": b} for a, b in p.intervals] if p.intervals else None,
             t=p.play.t,
             kills=p.play.kills,
-            start_s=p.play.start,
-            end_s=p.play.end,
+            start_s=p.intervals[0][0] if p.intervals else p.play.start,
+            end_s=p.intervals[-1][1] if p.intervals else p.play.end,
             picked_at=at,
             slot_at=p.slot,
             status=ShortStatus.PICKED,
@@ -509,28 +590,113 @@ def make_short(
         if vod is None or zero is None:
             raise ShortFailed("The game isn't placed in a broadcast", final=True)
         facts = game_facts(pg, dd)
-        s.title = short_title(facts, s.kills)
-        s.description = short_description(facts, s.kills)
-        length = s.end_s - s.start_s
+        recap = s.kind == ShortKind.RECAP
+        s.title = recap_title(facts) if recap else short_title(facts, s.kills)
+        s.description = short_description(facts, s.kills, recap=recap)
+        intervals = (
+            [(float(i["start"]), float(i["end"])) for i in s.intervals or []]
+            if recap
+            else [(s.start_s, s.end_s)]
+        )
+        length = sum(b - a for a, b in intervals)
         with _workdir(settings) as tmp:
             work = Path(tmp)
             check_disk(work, (length + 2 * MARGIN_S) * BYTES_PER_SECOND, settings.min_free_disk_gb)
-            step("Downloading the play")
+            step("Downloading the recap" if recap else "Downloading the play")
             playlist = reader.playlist(vod.id, refresh=True)
-            a, b = zero + s.start_s - MARGIN_S, zero + s.end_s + MARGIN_S
-            if playlist.duration < b:
-                raise ShortFailed(f"The broadcast is {playlist.duration:.0f}s long: no play yet")
-            clip = work / "play.mp4"
-            first, _ = download_section(
-                reader.client, playlist, max(0.0, a), b, clip, workers=settings.download_workers
-            )
-            expected = zero - first  # in-game 0:00 in the file
-            read = zero_near(clip, expected + s.start_s)
-            if read is not None and abs(read - expected) > MAX_DRIFT_S:
-                log.warning("%s: the clock says 0:00 is at %.1fs, not %.1fs: a misread",
-                            pg.match_id, read, expected)  # fmt: skip
-                read = None
-            at0 = read if read is not None else expected
+            if recap:
+                parts = []
+                inputs: list[str] = []
+                filters = []
+                for n, (begin_s, finish_s) in enumerate(intervals):
+                    a, b = zero + begin_s - MARGIN_S, zero + finish_s + MARGIN_S
+                    if playlist.duration < b:
+                        raise ShortFailed(
+                            f"The broadcast is {playlist.duration:.0f}s long: recap incomplete"
+                        )
+                    source = work / f"recap_{n}.mp4"
+                    first, _ = download_section(
+                        reader.client,
+                        playlist,
+                        max(0.0, a),
+                        b,
+                        source,
+                        workers=settings.download_workers,
+                    )
+                    expected = zero - first  # in-game 0:00 in this part's file
+                    read = zero_near(source, expected + begin_s)
+                    if read is not None and abs(read - expected) > MAX_DRIFT_S:
+                        read = None  # a misread
+                    offset = max(0.0, (read if read is not None else expected) + begin_s)
+                    dur = finish_s - begin_s
+                    inputs += ["-i", str(source)]
+                    filters.append(
+                        f"[{n}:v]trim=start={offset:.3f}:duration={dur:.3f},setpts=PTS-STARTPTS[v{n}];"
+                        f"[{n}:a]atrim=start={offset:.3f}:duration={dur:.3f},asetpts=PTS-STARTPTS[a{n}]"
+                    )
+                    parts.append(f"[v{n}][a{n}]")
+                concat = work / "recap.mp4"
+                graph = (
+                    ";".join(filters)
+                    + ";"
+                    + "".join(parts)
+                    + f"concat=n={len(parts)}:v=1:a=1[v][a]"
+                )
+                result = subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-v",
+                        "error",
+                        "-y",
+                        *inputs,
+                        "-filter_complex",
+                        graph,
+                        "-map",
+                        "[v]",
+                        "-map",
+                        "[a]",
+                        "-c:v",
+                        "libx264",
+                        "-preset",
+                        "veryfast",
+                        "-crf",
+                        "12",
+                        "-c:a",
+                        "aac",
+                        "-b:a",
+                        "192k",
+                        "-ar",
+                        "48000",
+                        str(concat),
+                    ],
+                    capture_output=True,
+                    text=True,
+                )
+                if result.returncode:
+                    raise ShortError(result.stderr.strip()[-500:] or "Could not join recap clips")
+                clip = concat
+                at0 = 0.0
+            else:
+                a, b = zero + s.start_s - MARGIN_S, zero + s.end_s + MARGIN_S
+                if playlist.duration < b:
+                    raise ShortFailed(
+                        f"The broadcast is {playlist.duration:.0f}s long: no play yet"
+                    )
+                clip = work / "play.mp4"
+                first, _ = download_section(
+                    reader.client, playlist, max(0.0, a), b, clip, workers=settings.download_workers
+                )
+                expected = zero - first
+                read = zero_near(clip, expected + s.start_s)
+                if read is not None and abs(read - expected) > MAX_DRIFT_S:
+                    log.warning(
+                        "%s: the clock says 0:00 is at %.1fs, not %.1fs: a misread",
+                        pg.match_id,
+                        read,
+                        expected,
+                    )
+                    read = None
+                at0 = read if read is not None else expected
 
             if s.layout is None:
                 step("Finding the webcam")
@@ -548,11 +714,19 @@ def make_short(
             cam = layout_from_dict(s.layout)
 
             # Not cut off mid-sentence: on while the streamer reacts to the play.
-            begin, finish = follow_speech(
-                clip, at0 + s.start_s, at0 + s.end_s, SPEECH_BACK_S, SPEECH_AHEAD_S,
-                probe(clip)[0] - 0.5,
-            )  # fmt: skip
-            length = min(finish - begin, LONGEST_S)
+            if recap:
+                begin = 0.0
+                length = probe(clip)[0] - 0.5
+            else:
+                begin, finish = follow_speech(
+                    clip,
+                    at0 + s.start_s,
+                    at0 + s.end_s,
+                    SPEECH_BACK_S,
+                    SPEECH_AHEAD_S,
+                    probe(clip)[0] - 0.5,
+                )
+                length = min(finish - begin, LONGEST_S)
 
             step("Rendering")
             part = work / "short.mp4"
@@ -606,18 +780,30 @@ def short_title(facts: GameFacts, kills: int) -> str:
     return f"{facts.streamer}'s {play_name(kills)} on {facts.champion} #shorts"[:100]
 
 
+def recap_title(facts: GameFacts) -> str:
+    return f"{facts.streamer}'s {facts.champion} full game recap #shorts"[:100]
+
+
 def _hashtag(text: str) -> str:
     return "#" + re.sub(r"[^0-9A-Za-z]", "", text)
 
 
 def short_description(
-    facts: GameFacts, kills: int, full_game: str | None = None, more: str | None = None
+    facts: GameFacts,
+    kills: int,
+    full_game: str | None = None,
+    more: str | None = None,
+    recap: bool = False,
 ) -> str:
     """No result and no K/D/A, as for the videos. `full_game`: the game's video, if it's
     public by the time the Short is; `more`: the streamer's playlist."""
     lines = [
-        f"{facts.streamer}'s {play_name(kills)} on {facts.champion} {facts.position} "
-        f"({facts.queue}, {facts.day.day} {facts.day:%B %Y}).",
+        (
+            f"{facts.streamer}'s full game recap on {facts.champion} {facts.position} "
+            if recap
+            else f"{facts.streamer}'s {play_name(kills)} on {facts.champion} {facts.position} "
+        )
+        + f"({facts.queue}, {facts.day.day} {facts.day:%B %Y}).",
         "",
     ]
     if full_game:
@@ -630,8 +816,8 @@ def short_description(
     return "\n".join(lines)
 
 
-def short_tags(facts: GameFacts, kills: int) -> list[str]:
-    play = play_name(kills)
+def short_tags(facts: GameFacts, kills: int, recap: bool = False) -> list[str]:
+    play = "game recap" if recap else play_name(kills)
     candidates = [
         facts.streamer,
         facts.login,
@@ -688,6 +874,9 @@ def upload_text(
     facts = game_facts(s.player_game, dd)
     playlist = (account.playlists or {}).get(facts.login)
     more = f"https://www.youtube.com/playlist?list={playlist}" if playlist else None
-    title = s.title or short_title(facts, s.kills)
-    description = short_description(facts, s.kills, full_game_url(session, s, when), more)
-    return title, description, short_tags(facts, s.kills)
+    recap = s.kind == ShortKind.RECAP
+    title = s.title or (recap_title(facts) if recap else short_title(facts, s.kills))
+    description = short_description(
+        facts, s.kills, full_game_url(session, s, when), more, recap=recap
+    )
+    return title, description, short_tags(facts, s.kills, recap)

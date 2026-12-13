@@ -4,7 +4,7 @@
 <div class="page-head">
   <div>
     <h1>Shorts</h1>
-    <div class="sub">A game's best play, with the streamer's webcam on top: triple kills or more, and double kills in the first 9 minutes. They go out at their own times ({{ schedule }}).</div>
+    <div class="sub">With the streamer's webcam on top: a game's best play (a triple kill or more, or a double kill in the first 9 minutes; {{ schedule }}) and game recaps of 1 to 2.5 minutes, the laning phase's kills, the later fights and the end ({{ recap_schedule }}).</div>
   </div>
 </div>
 
@@ -35,7 +35,7 @@
         </div>
       {% endif %}
       <div class="body">
-        <div class="title">{{ s.title or (g.account.streamer.display_name ~ "'s " ~ play_name(s.kills) ~ " on " ~ champion_name(g.champion)) }}</div>
+        <div class="title">{{ s.title or (g.account.streamer.display_name ~ ("'s " ~ champion_name(g.champion) ~ " game recap" if s.kind == "recap" else "'s " ~ play_name(s.kills) ~ " on " ~ champion_name(g.champion))) }}</div>
         <div class="meta">
           <span>{{ g.match_id }} at {{ s.t | hms }}{% if s.duration_s %} · {{ s.duration_s | hms }}{% endif %}</span>
         </div>
@@ -76,7 +76,7 @@
 {% else %}
 <div class="card empty">
   No Shorts here.
-  {% if tab == "upcoming" %}The <b>shorts pick</b> step of the schedule picks the plays for the next 12 hours (<a href="/jobs">Jobs</a>).{% endif %}
+  {% if tab == "upcoming" %}The <b>shorts pick</b> step of the schedule fills each time 1 to 2 hours before it (<a href="/jobs">Jobs</a>).{% endif %}
 </div>
 {% endif %}
 {% endblock %}

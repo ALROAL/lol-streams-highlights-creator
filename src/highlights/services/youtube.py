@@ -210,6 +210,21 @@ class Schedule:
             ZoneInfo(settings.youtube_timezone),
         )
 
+    @classmethod
+    def for_recaps(cls, settings: Settings) -> "Schedule":
+        return cls(
+            parse_slots(settings.recap_times_weekdays),
+            parse_slots(settings.recap_times_weekends),
+            parse_slots(settings.recap_times_holidays),
+            parse_holidays(settings.youtube_holidays),
+            ZoneInfo(settings.youtube_timezone),
+        )
+
+    @classmethod
+    def for_short(cls, settings: Settings, recap: bool) -> "Schedule":
+        """The best-play Shorts' times, or the game recaps'."""
+        return cls.for_recaps(settings) if recap else cls.for_shorts(settings)
+
     def kind(self, day: date) -> str:
         if day in self.holiday_days:
             return "holiday"
@@ -346,7 +361,8 @@ def plan_short_privacy(
     taken = short_slots_taken(session, video, s)
     if s.slot_at is not None and s.slot_at >= now() + MIN_LEAD and s.slot_at not in taken:
         return "private", s.slot_at
-    return "private", next_slot(taken, now() + SLOT_LEAD, Schedule.for_shorts(settings))
+    schedule = Schedule.for_short(settings, s.kind == "recap")
+    return "private", next_slot(taken, now() + SLOT_LEAD, schedule)
 
 
 def keep_slot(render: Render, v: YouTubeVideo) -> None:
