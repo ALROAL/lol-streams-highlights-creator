@@ -20,6 +20,7 @@ from highlights import progress as job_progress
 from highlights.config import INTRO_STYLES, OUTRO_STYLES, get_settings
 from highlights.db import session_scope
 from highlights.ddragon import DataDragon
+from highlights.kick import KickClient, KickError
 from highlights.models import (
     AccountSource,
     AccountStatus,
@@ -40,6 +41,7 @@ from highlights.models import (
     YouTubeVideo,
 )
 from highlights.moments import Moment, to_intervals, total_duration
+from highlights.platforms import KICK
 from highlights.riot import AuthError, NotFoundError, RiotAPIError, RiotClient, split_riot_id
 from highlights.services import youtube as yt
 from highlights.services.accounts import (
@@ -57,7 +59,6 @@ from highlights.services.discovery import (
     queue_name,
     riot_game_near,
     tags_to_try,
-    twitch_link,
 )
 from highlights.services.downloads import download_game, games_to_download
 from highlights.services.render import (
@@ -390,7 +391,9 @@ def hms(seconds: float) -> str:
 def sync(
     streamer: Annotated[str | None, typer.Option(help="Only this Twitch login")] = None,
     days: Annotated[int | None, typer.Option(help="How far back to look")] = None,
-    twitch: Annotated[bool, typer.Option(help="Find games in Twitch broadcasts")] = True,
+    twitch: Annotated[
+        bool, typer.Option(help="Find games in the broadcasts (Twitch or Kick)")
+    ] = True,
     clock: Annotated[bool, typer.Option(help="Check positions with the in-game clock")] = True,
 ) -> None:
     """Fetch recent games, find them in the streamers' broadcasts and check the in-game clock."""
@@ -402,6 +405,7 @@ def sync(
         tw = twitch_client() if twitch else None
         if tw:
             stack.enter_context(tw)
+        kick = stack.enter_context(KickClient()) if twitch else None
         reader = stack.enter_context(BroadcastReader(settings.vod_max_height)) if clock else None
 
         if streamer:
@@ -423,13 +427,13 @@ def sync(
                 )
                 for err in report.errors:
                     console.print(f"  [yellow]{err}[/yellow]")
-            if tw is None:
+            if (kick if s.platform == KICK else tw) is None:
                 continue
             vr = VodReport(s.twitch_login)
             try:
-                vr.new_vods = sync_vods(session, tw, s, since)
-            except TwitchError as exc:
-                console.print(f"[yellow]Twitch: {exc}[/yellow]")
+                vr.new_vods = sync_vods(session, s, since, twitch=tw, kick=kick)
+            except (TwitchError, KickError) as exc:
+                console.print(f"[yellow]{s.platform_name}: {exc}[/yellow]")
                 continue
             place_games(session, s, since, vr)
             if reader:
@@ -1238,7 +1242,7 @@ def unknown_list(
                 ug.vod.streamer.twitch_login,
                 ug.started_at.strftime("%m-%d %H:%M"),
                 f"{ug.game_seen_s / 60:.0f}+ min",
-                twitch_link(ug.vod_id, ug.zero_s - 30),
+                ug.vod.link(ug.zero_s - 30),
                 ug.status,
                 notes,
             )

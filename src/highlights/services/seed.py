@@ -22,7 +22,9 @@ def seed_from_file(session: Session, client: RiotClient, path: Path) -> SeedRepo
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     report = SeedReport()
     for entry in data.get("streamers", []):
-        streamer, created = get_or_create_streamer(session, entry["twitch"], entry.get("name"))
+        streamer, created = get_or_create_streamer(
+            session, entry["twitch"], entry.get("name"), entry.get("streams_on")
+        )
         if created:
             report.streamers_added.append(streamer.twitch_login)
         for acc in entry.get("accounts", []):

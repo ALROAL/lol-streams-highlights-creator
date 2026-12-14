@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session, aliased
 from highlights.models import Job, JobStatus
 
 FINISHED = (JobStatus.DONE, JobStatus.FAILED, JobStatus.CANCELLED)
-LOGIN_RE = r"[A-Za-z0-9_]{1,25}"
+LOGIN_RE = r"[A-Za-z0-9_][A-Za-z0-9_-]{0,39}"  # Twitch login or Kick channel
 MATCH_RE = r"[A-Z0-9]{2,5}_\d{5,14}"
 TAG_RE = r"[^#\s][^#]{0,4}"
 

@@ -19,7 +19,7 @@
   </div>
   <div class="actions">
     {% if can_make %}
-      <a class="btn" href="{{ twitch_link(pg.vod_id, pg.vod_offset_s - 30) }}" target="_blank" rel="noopener">Watch on Twitch</a>
+      <a class="btn" href="{{ pg.vod.link(pg.vod_offset_s - 30) }}" target="_blank" rel="noopener">Watch on {{ pg.vod.streamer.platform_name }}</a>
     {% endif %}
     {% if job %}
       <a class="btn" href="/jobs/{{ job.id }}">{{ m.badge(job.status) }} Being made: {{ job.command }} (job {{ job.id }})</a>

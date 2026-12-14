@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from highlights.models import AccountSource, AccountStatus, RiotAccount, Streamer
+from highlights.platforms import PLATFORMS, TWITCH
 from highlights.regions import normalize_platform
 from highlights.riot import RiotClient, split_riot_id
 
@@ -19,15 +20,26 @@ def find_streamer(session: Session, twitch_login: str) -> Streamer | None:
 
 
 def get_or_create_streamer(
-    session: Session, twitch_login: str, display_name: str | None = None
+    session: Session,
+    twitch_login: str,
+    display_name: str | None = None,
+    platform: str | None = None,
 ) -> tuple[Streamer, bool]:
+    """`twitch_login` is the channel's login on its platform (Twitch unless given)."""
+    if platform is not None and platform not in PLATFORMS:
+        raise ValueError(f"{platform!r} isn't one of {', '.join(PLATFORMS)}")
     streamer = find_streamer(session, twitch_login)
     if streamer:
         if display_name and streamer.display_name != display_name:
             streamer.display_name = display_name
+        if platform and streamer.platform != platform:
+            streamer.platform = platform
+            streamer.twitch_user_id = None  # the old platform's id
         return streamer, False
     streamer = Streamer(
-        twitch_login=twitch_login.lower(), display_name=display_name or twitch_login
+        twitch_login=twitch_login.lower(),
+        display_name=display_name or twitch_login,
+        platform=platform or TWITCH,
     )
     session.add(streamer)
     session.flush()

@@ -1,4 +1,4 @@
-"""Broadcasts: the streamers' Twitch recordings, with where each game sits in them."""
+"""Broadcasts: the streamers' Twitch and Kick recordings, with where each game sits in them."""
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse

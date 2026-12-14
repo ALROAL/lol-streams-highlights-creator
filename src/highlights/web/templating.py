@@ -14,7 +14,7 @@ from fastapi.templating import Jinja2Templates
 from highlights.config import get_settings
 from highlights.ddragon import BASE as DDRAGON
 from highlights.ddragon import DataDragon
-from highlights.services.discovery import queue_name, twitch_link
+from highlights.services.discovery import queue_name
 from highlights.web.charts import compact
 
 HERE = Path(__file__).parent
@@ -149,7 +149,6 @@ env.filters.update(
 env.globals.update(
     NAV=NAV,
     POSITION_NAMES=POSITION_NAMES,
-    twitch_link=twitch_link,
     queue_name=queue_name,
     champion_icon=champion_icon,
     champion_name=champion_name,

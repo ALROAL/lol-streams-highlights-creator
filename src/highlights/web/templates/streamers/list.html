@@ -7,7 +7,8 @@
     <div class="sub">Accounts stay <em>candidates</em> until three of their games match the streamer's in-game clock, then they're confirmed on their own. Rejected accounts aren't synced.</div>
   </div>
   <form method="post" action="/streamers" class="form-row">
-    <label class="field"><span>Twitch login</span><input name="login" required placeholder="e.g. thebausffs" pattern="[A-Za-z0-9_]{1,25}"></label>
+    <label class="field"><span>Streams on</span><select name="platform"><option value="twitch">Twitch</option><option value="kick">Kick</option></select></label>
+    <label class="field"><span>Channel</span><input name="login" required placeholder="e.g. thebausffs" pattern="[A-Za-z0-9_][A-Za-z0-9_\-]{0,39}"></label>
     <label class="field"><span>Name on videos</span><input name="name" placeholder="e.g. Baus"></label>
     <button class="btn btn-primary">Add streamer</button>
   </form>
@@ -17,7 +18,7 @@
 <div class="card" id="s{{ s.id }}">
   <div class="card-head">
     <form method="post" action="/streamers/{{ s.id }}" class="form-row">
-      <h3 style="margin: 0 8px 0 0"><a href="https://www.twitch.tv/{{ s.twitch_login }}" target="_blank" rel="noopener">{{ s.twitch_login }}</a></h3>
+      <h3 style="margin: 0 8px 0 0"><a href="{{ s.channel_url }}" target="_blank" rel="noopener">{{ s.twitch_login }}</a>{% if s.platform != "twitch" %} <span class="dim small">{{ s.platform_name }}</span>{% endif %}</h3>
       <label class="field"><span>Name on videos</span><input name="name" value="{{ s.display_name }}" style="width: 170px"></label>
       <label class="check"><input type="checkbox" name="active" value="true" {{ "checked" if s.active }}> Active</label>
       <button class="btn btn-sm">Save</button>

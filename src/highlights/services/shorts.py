@@ -60,6 +60,7 @@ from highlights.models import (
     YouTubeVideo,
 )
 from highlights.moments import Moment, Play, recap_parts, short_plays
+from highlights.platforms import channel_url
 from highlights.services import youtube as yt
 from highlights.services.downloads import DownloadError, check_disk
 from highlights.services.render import (
@@ -845,8 +846,13 @@ def short_description(
         lines.append(
             tr("More {streamer} highlights: {url}").format(streamer=facts.streamer, url=more)
         )
-    url = f"https://www.twitch.tv/{facts.login}"
-    lines += [tr("{streamer} on Twitch: {url}").format(streamer=facts.streamer, url=url), ""]
+    url = channel_url(facts.platform.lower(), facts.login)
+    lines += [
+        tr("{streamer} on {platform}: {url}").format(
+            streamer=facts.streamer, platform=facts.platform, url=url
+        ),
+        "",
+    ]
     tags = ("shorts", *HASHTAGS.get(lang(), HASHTAGS["en"]), facts.streamer, facts.champion)
     lines.append(" ".join(_hashtag(t) for t in tags))
     return "\n".join(lines)

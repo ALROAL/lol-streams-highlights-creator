@@ -5,6 +5,7 @@
 #         then confirmed. Use rejected for accounts that turn out not to be theirs.
 # source: manual, web (found on a stats site) or stream (spotted on their stream).
 # The region is looked up from Riot; set platform = "euw1" etc. only to override it.
+# A streamer on Kick instead of Twitch: streams_on = "kick", with their Kick channel as `twitch`.
 
 [[streamers]]
 twitch = "loltyler1"

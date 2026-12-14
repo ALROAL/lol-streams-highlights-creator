@@ -1,4 +1,4 @@
-"""Single frames from Twitch broadcasts (without downloading them) and from local files."""
+"""Single frames from Twitch and Kick broadcasts (without downloading them) and from local files."""
 
 import io
 import logging
@@ -12,6 +12,7 @@ from PIL import Image
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
 
+from highlights.platforms import vod_page
 from highlights.video.clock import read_clock
 from highlights.video.hls import HLSError, Playlist, fetch_playlist, fetch_segment, http_client
 
@@ -33,7 +34,7 @@ def broadcast_info(vod_id: str, max_height: int = 1080) -> dict[str, Any]:
     options = {"quiet": True, "no_warnings": True, "format": f"best[height<={max_height}]"}
     try:
         with YoutubeDL(options) as ydl:
-            return ydl.extract_info(f"https://www.twitch.tv/videos/{vod_id}", download=False)
+            return ydl.extract_info(vod_page(vod_id), download=False)
     except DownloadError as exc:
         raise FrameError(f"Can't open broadcast {vod_id}: {exc}") from exc
 
@@ -83,7 +84,7 @@ def grab_frame(source: str, t: float, seek: bool = True, timeout: float = 60) ->
 
 
 class BroadcastReader:
-    """Frames and the in-game clock from Twitch broadcasts.
+    """Frames and the in-game clock from Twitch and Kick broadcasts.
 
     Each broadcast's playlist is fetched once per reader; a frame costs one segment
     (~10 MB at 1080p60).

@@ -63,7 +63,7 @@
       <td class="nowrap">{% if pg.moments is not none %}{{ n_clips }} clips · {{ clip_s | hms }}{% else %}<span class="dim">—</span>{% endif %}</td>
       <td class="nowrap">
         {% if pg.vod_id and pg.vod_offset_s is not none %}
-          <a href="{{ twitch_link(pg.vod_id, pg.vod_offset_s - 30) }}" target="_blank" rel="noopener">{{ pg.vod_offset_s | hms }}</a>
+          <a href="{{ pg.vod.link(pg.vod_offset_s - 30) }}" target="_blank" rel="noopener">{{ pg.vod_offset_s | hms }}</a>
           {% if pg.offset_source == "clock" %}<span class="green" title="Checked with the in-game clock">✓</span>{% else %}<span class="dim" title="Estimated from start times">~</span>{% endif %}
         {% elif pg.placed_at %}<span class="dim">off stream</span>
         {% else %}<span class="dim">—</span>{% endif %}

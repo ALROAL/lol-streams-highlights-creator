@@ -3,7 +3,7 @@ descriptions, tags, playlists, the cards, thumbnails, Shorts and the banner. The
 and the logs stay in English.
 
 Text is written in English and looked up here: `tr("FINAL BUILD")` is "BUILD FINAL" on a
-Spanish channel. Text with blanks is a template: `tr("{streamer} on Twitch: {url}")`,
+Spanish channel. Text with blanks is a template: `tr("{streamer} on {platform}: {url}")`,
 filled with .format() by the caller. Text missing from a language stays in English.
 
 Gaming terms stay in English where Spanish-speaking players use them (user's choice): kill,
@@ -90,7 +90,7 @@ ES = {
     "Account: {account} ({region})": "Cuenta: {account} ({region})",
     "Patch {patch}": "Parche {patch}",
     "The game on stream: {url}": "La partida en el stream: {url}",
-    "{streamer} on Twitch: {url}": "{streamer} en Twitch: {url}",
+    "{streamer} on {platform}: {url}": "{streamer} en {platform}: {url}",
     "{streamer} Stream Highlights": "{streamer} Highlights del stream",
     "{streamer}'s League of Legends games, from the stream: the kills, the fights and the end "
     "of every game.": (

@@ -1,6 +1,6 @@
 """Find each game in the streamer's broadcasts.
 
-1. Store the streamer's past broadcasts (Twitch "archives").
+1. Store the streamer's past broadcasts (Twitch "archives", or Kick's videos).
 2. Place each game in a broadcast using timestamps: Riot's game start minus the broadcast
    start. That is only off by the stream delay (a few seconds to a few minutes).
 3. Read the in-game clock in two or three frames to get the exact position and the delay.
@@ -18,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from highlights.config import Settings
+from highlights.kick import KickClient, KickError, KickVideo
 from highlights.models import (
     AccountStatus,
     Match,
@@ -27,6 +28,7 @@ from highlights.models import (
     Streamer,
     Vod,
 )
+from highlights.platforms import KICK
 from highlights.services.sync import worth_a_short, worth_a_video
 from highlights.twitch import TwitchClient, TwitchError, TwitchVideo
 from highlights.video.frames import ClockReader, FrameError
@@ -53,17 +55,33 @@ class VodReport:
 # -- broadcasts -----------------------------------------------------------------
 
 
-def sync_vods(session: Session, twitch: TwitchClient, streamer: Streamer, since: datetime) -> int:
-    """Store or update the streamer's broadcasts that ended after `since`. Returns new ones."""
-    if not streamer.twitch_user_id:
-        users = twitch.users([streamer.twitch_login])
-        if not users:
-            raise TwitchError(f"No Twitch user {streamer.twitch_login!r}")
-        streamer.twitch_user_id = users[0].id
+def sync_vods(
+    session: Session,
+    streamer: Streamer,
+    since: datetime,
+    twitch: TwitchClient | None = None,
+    kick: KickClient | None = None,
+) -> int:
+    """Store or update the streamer's broadcasts that ended after `since`, from their
+    platform. Returns how many are new. Raises TwitchError or KickError."""
+    videos: list[TwitchVideo] | list[KickVideo]
+    if streamer.platform == KICK:
+        if kick is None:
+            raise KickError("No Kick client")
+        videos = kick.videos(streamer.twitch_login, since=since)
+    else:
+        if twitch is None:
+            raise TwitchError("No Twitch credentials")
+        if not streamer.twitch_user_id:
+            users = twitch.users([streamer.twitch_login])
+            if not users:
+                raise TwitchError(f"No Twitch user {streamer.twitch_login!r}")
+            streamer.twitch_user_id = users[0].id
+        videos = list(twitch.archives(streamer.twitch_user_id, since=since))
 
     now = datetime.now(UTC)
     new = 0
-    for video in twitch.archives(streamer.twitch_user_id, since=since):
+    for video in videos:
         vod = session.get(Vod, video.id)
         if vod is None:
             vod = Vod(id=video.id, streamer=streamer)
@@ -74,7 +92,7 @@ def sync_vods(session: Session, twitch: TwitchClient, streamer: Streamer, since:
     return new
 
 
-def _copy_video(vod: Vod, v: TwitchVideo, now: datetime) -> None:
+def _copy_video(vod: Vod, v: TwitchVideo | KickVideo, now: datetime) -> None:
     vod.stream_id = v.stream_id
     vod.title = v.title[:300]
     vod.started_at = v.created_at
@@ -82,6 +100,8 @@ def _copy_video(vod: Vod, v: TwitchVideo, now: datetime) -> None:
     vod.url = v.url
     vod.thumbnail_url = v.thumbnail_url
     vod.muted_segments = v.muted_segments
+    if isinstance(v, KickVideo) and len(v.categories) == 1:  # Kick has no chapters
+        vod.chapters = [{"start": 0, "end": v.duration_s, "title": v.categories[0]}]
     vod.last_seen_at = now
 
 

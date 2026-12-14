@@ -11,7 +11,8 @@ Instead of scanning every frame for the scoreboard, v2 lines up timestamps:
 
 1. Each streamer has one or more Riot accounts, in any region.
 2. Riot's match history gives the real start and end time of every game.
-3. Twitch's API gives the real start time of every stream recording.
+3. Twitch's API (or Kick's, for streamers on Kick) gives the real start time of every
+   stream recording.
 4. The difference says where each game sits in the recording. A read of the in-game clock
    fine-tunes it (stream delay, usually 3-5 s).
 
@@ -339,6 +340,16 @@ http://localhost:8001/youtube and choose Shimmer Addict ESP when Google asks whi
 
 The publish times in `.env.es.example` suit Spain and Latin America (in UTC: times after
 midnight are the evening before in America).
+
+### Streamers on Kick
+
+Some Spanish streamers stream on Kick, not Twitch (ElmiilloR and Sol1XD). In the streamers
+file they have `streams_on = "kick"`, with their Kick channel as `twitch`; the panel's
+Streamers page has the same choice. Kick broadcasts are read like Twitch's (they're HLS
+playlists too, opened with yt-dlp), and video descriptions link to the streamer's Kick
+channel. Kick's public API doesn't list past broadcasts, so sync uses the JSON Kick's own
+website reads (`kick.com/api/v2/channels/<channel>/videos`): if Kick changes it, sync
+reports an error for those streamers and carries on with the rest.
 
 ## Commands
 

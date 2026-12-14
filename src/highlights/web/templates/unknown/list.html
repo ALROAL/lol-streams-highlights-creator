@@ -30,7 +30,7 @@
       <h3 style="margin: 0">{{ ug.vod.streamer.display_name }} · {{ m.time(ug.started_at) }}</h3>
       <div class="dim small">
         #{{ ug.id }} · seen for {{ (ug.game_seen_s / 60) | round | int }}+ min ({{ ug.readings }} clock readings) ·
-        <a href="{{ twitch_link(ug.vod_id, ug.zero_s - 30) }}" target="_blank" rel="noopener">watch on Twitch at {{ ug.zero_s | hms }}</a>
+        <a href="{{ ug.vod.link(ug.zero_s - 30) }}" target="_blank" rel="noopener">watch on {{ ug.vod.streamer.platform_name }} at {{ ug.zero_s | hms }}</a>
       </div>
     </div>
     <div class="actions">

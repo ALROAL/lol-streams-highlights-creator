@@ -17,6 +17,7 @@ from highlights.models import (
     RiotAccount,
     Streamer,
 )
+from highlights.platforms import PLATFORMS, TWITCH
 from highlights.riot import AuthError, NotFoundError, RiotClient
 from highlights.riot.client import RiotAPIError
 from highlights.services.accounts import AccountConflictError, add_account, get_or_create_streamer
@@ -66,11 +67,14 @@ def add_streamer(
     session: SessionDep,
     login: Annotated[str, Form()],
     name: Annotated[str, Form()] = "",
+    platform: Annotated[str, Form()] = TWITCH,
 ):
     login = login.strip().lower()
+    if platform not in PLATFORMS:
+        return redirect(request, "/streamers", err=f"{platform!r} isn't Twitch or Kick")
     if not re.fullmatch(LOGIN_RE, login):
-        return redirect(request, "/streamers", err=f"{login!r} isn't a Twitch login")
-    _, created = get_or_create_streamer(session, login, name.strip() or None)
+        return redirect(request, "/streamers", err=f"{login!r} isn't a channel name")
+    _, created = get_or_create_streamer(session, login, name.strip() or None, platform)
     session.commit()
     if not created:
         return redirect(request, "/streamers", err=f"Already tracking {login}")

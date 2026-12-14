@@ -34,6 +34,9 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
+from highlights.platforms import NAMES as PLATFORM_NAMES
+from highlights.platforms import TWITCH, channel_url, vod_link
+
 NAMING = {
     "ix": "ix_%(column_0_label)s",
     "uq": "uq_%(table_name)s_%(column_0_name)s",
@@ -128,7 +131,9 @@ class Streamer(Base):
     __tablename__ = "streamers"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # The channel's login on its platform (Twitch, or Kick's channel name), despite the name.
     twitch_login: Mapped[str] = mapped_column(String(64), unique=True)
+    platform: Mapped[str] = mapped_column(String(16), default=TWITCH, server_default=TWITCH)
     display_name: Mapped[str] = mapped_column(String(64))
     twitch_user_id: Mapped[str | None] = mapped_column(String(32), unique=True)
     active: Mapped[bool] = mapped_column(default=True)
@@ -140,6 +145,14 @@ class Streamer(Base):
 
     def __repr__(self) -> str:
         return f"<Streamer {self.twitch_login}>"
+
+    @property
+    def platform_name(self) -> str:
+        return PLATFORM_NAMES.get(self.platform, self.platform)
+
+    @property
+    def channel_url(self) -> str:
+        return channel_url(self.platform, self.twitch_login)
 
 
 class RiotAccount(Base):
@@ -257,11 +270,12 @@ class PlayerGame(Base):
 
 
 class Vod(Base):
-    """A past broadcast on Twitch (an "archive" video)."""
+    """A past broadcast on Twitch (an "archive" video) or Kick."""
 
     __tablename__ = "vods"
 
-    id: Mapped[str] = mapped_column(String(20), primary_key=True)  # Twitch video id
+    # Twitch's video id, or "kick-" + Kick's video uuid (platforms.py).
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
     streamer_id: Mapped[int] = mapped_column(ForeignKey("streamers.id", ondelete="CASCADE"))
     stream_id: Mapped[str | None] = mapped_column(String(20))
     title: Mapped[str] = mapped_column(String(300))
@@ -286,6 +300,10 @@ class Vod(Base):
     @property
     def ended_at(self) -> datetime:
         return self.started_at + timedelta(seconds=self.duration_s)
+
+    def link(self, t: float) -> str:
+        """The broadcast at position t, for people."""
+        return vod_link(self.id, t, self.streamer.twitch_login)
 
     def muted_overlap(self, start_s: float, end_s: float) -> float:
         """Seconds of [start_s, end_s] (broadcast positions) that Twitch muted."""

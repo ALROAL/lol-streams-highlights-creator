@@ -37,7 +37,7 @@ from highlights.models import (
     Streamer,
 )
 from highlights.moments import Moment, to_groups
-from highlights.services.discovery import queue_name, twitch_link
+from highlights.services.discovery import queue_name
 from highlights.services.downloads import DownloadError, check_disk
 from highlights.services.vods import offset_from_clock
 from highlights.video.audio import Loudness
@@ -178,6 +178,7 @@ def games_to_render(
 class GameFacts:
     streamer: str  # display name
     login: str
+    platform: str  # its name: Twitch or Kick
     champion: str  # display name
     position: str  # "ADC"
     enemy: str | None  # lane opponent's champion, display name
@@ -211,6 +212,7 @@ def game_facts(pg: PlayerGame, dd: DataDragon) -> GameFacts:
     return GameFacts(
         streamer=streamer.display_name,
         login=streamer.twitch_login,
+        platform=streamer.platform_name,
         champion=dd.display_name(pg.champion),
         position=tr(POSITIONS.get(lane, lane)),
         enemy=dd.display_name(opponent["championName"]) if opponent else None,
@@ -384,11 +386,16 @@ def make_description(facts: GameFacts, pg: PlayerGame, dd: DataDragon) -> str:
         "",
     ]
 
-    if pg.vod_id and pg.vod_offset_s is not None:
-        url = twitch_link(pg.vod_id, pg.vod_offset_s - 30)
+    if pg.vod is not None and pg.vod_offset_s is not None:
+        url = pg.vod.link(pg.vod_offset_s - 30)
         lines.append(tr("The game on stream: {url}").format(url=url))
-    url = f"https://www.twitch.tv/{facts.login}"
-    lines += [tr("{streamer} on Twitch: {url}").format(streamer=facts.streamer, url=url), ""]
+    url = pg.account.streamer.channel_url
+    lines += [
+        tr("{streamer} on {platform}: {url}").format(
+            streamer=facts.streamer, platform=facts.platform, url=url
+        ),
+        "",
+    ]
     hashtags = [*HASHTAGS.get(lang(), HASHTAGS["en"]), facts.streamer, facts.champion]
     lines.append(" ".join(_hashtag(t) for t in hashtags))
     return "\n".join(lines)

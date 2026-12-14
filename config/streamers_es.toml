@@ -5,6 +5,8 @@
 #
 # Accounts from Alex's list (TrackDIFF and others), 2026-12-13. Regions were looked up from
 # Riot. Riot IDs Riot didn't find (renamed or mistyped) are left in comments.
+#
+# `twitch` is the channel's login on its platform: Twitch unless `streams_on = "kick"`.
 
 [[streamers]]
 twitch = "josedeodo"
@@ -162,7 +164,7 @@ notes = "From Alex's list (2026-12-13)."
 [[streamers]]
 twitch = "sol1xd"
 name = "Sol1XD"
-# No saved Twitch broadcasts in the 30 days to 2026-12-13: nothing to cut until he keeps VODs.
+streams_on = "kick"  # Kick (kick.com/sol1xd), with past broadcasts kept
 # Not found by Riot on 2026-12-13: depredador ápice#6XX
 
 [[streamers.accounts]]
@@ -344,7 +346,7 @@ notes = "From Alex's list (2026-12-14)."
 [[streamers]]
 twitch = "elmiillor"
 name = "ElmiilloR"
-# No saved Twitch broadcasts in the 30 days to 2026-12-14: nothing to cut until he streams on Twitch with VODs kept.
+streams_on = "kick"  # Kick (kick.com/elmiillor), with past broadcasts kept
 
 [[streamers.accounts]]
 riot_id = "Mauro Netangarih#FRAUD"

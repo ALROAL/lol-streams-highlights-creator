@@ -94,11 +94,6 @@ def queue_name(queue_id: int) -> str:
     return QUEUES.get(queue_id, f"queue {queue_id}")
 
 
-def twitch_link(vod_id: str, t: float) -> str:
-    s = max(0, round(t))
-    return f"https://www.twitch.tv/videos/{vod_id}?t={s // 3600}h{s % 3600 // 60}m{s % 60}s"
-
-
 @dataclass
 class DiscoveryReport:
     streamer: str
