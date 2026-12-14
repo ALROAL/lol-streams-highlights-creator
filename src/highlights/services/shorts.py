@@ -94,6 +94,7 @@ SPEECH_BACK_S = 3.0  # ...for the streamer: it starts up to this much earlier if
 SPEECH_AHEAD_S = 12.0  # talking, and goes on up to this much longer while they react...
 LONGEST_S = 60.0  # ...but is never longer than this
 MAX_DRIFT_S = 5.0  # a clock reading further off than this from the broadcast's is a misread
+SHORT_SLACK_S = 2.0  # a made Short shorter than its cut by more than this is broken
 LAYOUT_HEIGHT = 720  # frames for the layout are taken at this quality (smaller segments)
 LAYOUT_EDGE_S = 60.0  # ...from this far into the game to this far from its end
 LAYOUT_WORKERS = 4
@@ -744,6 +745,13 @@ def make_short(
                 hud=cam.hud, score=cam.score, preset=settings.render_preset,
                 crf=settings.render_crf, logo=channel_logo(settings),
             )  # fmt: skip
+            # A broadcast still being written can serve segments whose video breaks off
+            # while the sound goes on: the Short then comes out a couple of seconds long.
+            made = probe(part)[0]
+            if made < length - SHORT_SLACK_S:
+                raise ShortError(
+                    f"Came out {made:.0f}s long instead of {length:.0f}s (a broken download)"
+                )
             out.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(part, out)
         s.transcript = " ".join(w.text for w in words)[:TRANSCRIPT_MAX] or None

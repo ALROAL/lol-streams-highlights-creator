@@ -56,12 +56,28 @@ riot_id = "TheShy Gitano#PAYO"
 source = "web"
 notes = "From Alex's list (2026-12-13)."
 
+[[streamers.accounts]]
+riot_id = "IreliaCosplayer#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "George Casanovas#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "El Casanovas#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
 [[streamers]]
 twitch = "getflakked"
 name = "Flakked"
 # Not found by Riot on 2026-12-13: Hector Pertegal#goatツ
 # Not found by Riot on 2026-12-13: marclirola#goatツ
 # Not found by Riot on 2026-12-13: soltortosa#goatツ
+# Not found by Riot on 2026-12-14: Sol Tortosa#goatツ, Marc Lirola#goatツ
 
 [[streamers.accounts]]
 riot_id = "David Lirola#hope"
@@ -182,8 +198,58 @@ notes = "From Alex's list (2026-12-13)."
 [[streamers]]
 twitch = "th3antonio"
 name = "Th3Antonio"
-# Only 4 broadcasts in the 30 days to 2026-12-13; no known account found by Riot (discover can find one).
+# Only 4 broadcasts in the 30 days to 2026-12-13. GX TH3#TH3 is the one he played on lately (2026-12-14).
 # Not found by Riot on 2026-12-13: imbackbby#top
+
+[[streamers.accounts]]
+riot_id = "GX TH3#TH3"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "Th3Antonio#TH3"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "TH3PLAN#TH3"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "Th3Antonio#Uwu"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "PEŁUK1NG#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "Th3Antonio uwu#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "PELUK1NG#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "marinated pork#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "spanish potterrr#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "Th3Mushroom#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
 
 [[streamers]]
 twitch = "elojoninja"
@@ -194,3 +260,273 @@ name = "ElOjoNinja"
 riot_id = "0jete#WOW"
 source = "web"
 notes = "From Alex's list (2026-12-13)."
+
+[[streamers.accounts]]
+riot_id = "Ladguillos69#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "ElHoyoNinja#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "EIOjoNinja#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers]]
+twitch = "send0o"
+name = "Send0o"
+
+[[streamers.accounts]]
+riot_id = "El Gallegoaleman#EUNR1"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "no tiene sendito#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "Madres Enjoyer#69696"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "Sendo de Nazaret#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "Madres Enjoyer#MILK"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers]]
+twitch = "oscarinin"
+name = "Oscarinin"
+# No saved Twitch broadcasts in the 30 days to 2026-12-14: nothing to cut until he streams on Twitch with VODs kept.
+
+[[streamers.accounts]]
+riot_id = "detdert top acc#RANK1"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "chopper lover#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers]]
+twitch = "myrwn"
+name = "Myrwn"
+# No saved Twitch broadcasts in the 30 days to 2026-12-14: nothing to cut until he streams on Twitch with VODs kept.
+# Not found by Riot on 2026-12-14: Lamine Yamal#Myrwn
+
+[[streamers.accounts]]
+riot_id = "cloud#mirin"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "shirin#lover"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "Mualani C6#Myrwn"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers]]
+twitch = "elmiillor"
+name = "ElmiilloR"
+# No saved Twitch broadcasts in the 30 days to 2026-12-14: nothing to cut until he streams on Twitch with VODs kept.
+
+[[streamers.accounts]]
+riot_id = "Mauro Netangarih#FRAUD"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "f1ddle abuser#000"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "ElmilloR INTACC#GORDO"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "ELMILLOR IS BACK#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers]]
+twitch = "elyoya"
+name = "Elyoya"
+# No saved Twitch broadcasts in the 30 days to 2026-12-14: nothing to cut until he streams on Twitch with VODs kept.
+
+[[streamers.accounts]]
+riot_id = "Elyo#Umi"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "domyos#mchla"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "Andrew Laedis#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "gg fructis#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "Ratón calvo#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers]]
+twitch = "razork"
+name = "Razork"
+# No saved Twitch broadcasts in the 30 days to 2026-12-14: nothing to cut until he streams on Twitch with VODs kept.
+# Not found by Riot on 2026-12-14: Mu Yanling#Sky
+
+[[streamers.accounts]]
+riot_id = "Cachorro Alpha#razzz"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "Razørk Activoo#razzz"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "NavikrozaR#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "G2 Argøs#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "Golfilla#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers]]
+twitch = "javierrlol"
+name = "Javier"
+# No Twitch videos since 2021 (2026-12-14): nothing to cut until he streams on Twitch with VODs kept.
+
+[[streamers.accounts]]
+riot_id = "Javier#RITO"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "Pompers#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "JavierrVAL#RITO"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "Look My Bubble#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "ChicoRebelde#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers]]
+twitch = "ekkotheneeko"
+name = "Ekko the Neeko"
+
+[[streamers.accounts]]
+riot_id = "Ekko the Neeko#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "TheBoySavior 69#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "Kitty mochi#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers]]
+twitch = "miniduke"
+name = "Miniduke"
+# No saved Twitch broadcasts in the 30 days to 2026-12-14: nothing to cut until he streams on Twitch with VODs kept.
+
+[[streamers.accounts]]
+riot_id = "Cha Hae In#STRYU"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "Miniduke#4600"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "PAPI JUANCH0#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "EX MTV SUPERSTAR#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "DJ CUC4R4CH4#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "2023 Tercera#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers]]
+twitch = "supa_lol"
+name = "Supa"
+# No saved Twitch broadcasts in the 30 days to 2026-12-14: nothing to cut until he streams on Twitch with VODs kept.
+
+[[streamers.accounts]]
+riot_id = "4tukano4#TUKAN"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "Perro de Elyoya#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
+
+[[streamers.accounts]]
+riot_id = "K1374n0#EUW"
+source = "web"
+notes = "From Alex's list (2026-12-14)."
