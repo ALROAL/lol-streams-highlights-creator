@@ -119,7 +119,11 @@ def games_page(
     )
     games = []
     for pg in rows:
-        groups = to_groups([Moment.from_dict(d) for d in pg.moments]) if pg.moments else []
+        groups = (
+            to_groups([Moment.from_dict(d) for d in pg.moments], position=pg.position)
+            if pg.moments
+            else []
+        )
         games.append((pg, len(groups), sum(g.end - g.start for g in groups)))
     return render(
         request,
@@ -150,7 +154,7 @@ def game_page(request: Request, session: SessionDep, pg_id: int):
         teams.setdefault(p.get("teamId"), []).append(p)
     # Everyone's kills (RECAP_KILL, for the recap Shorts' fights) aren't the player's moments.
     moments = [Moment.from_dict(d) for d in pg.moments or [] if d["kind"] != "RECAP_KILL"]
-    groups = to_groups(moments)
+    groups = to_groups([Moment.from_dict(d) for d in pg.moments or []], position=pg.position)
     others = list(
         session.scalars(
             select(PlayerGame).where(PlayerGame.match_id == pg.match_id, PlayerGame.id != pg.id)

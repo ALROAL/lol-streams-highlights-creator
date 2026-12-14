@@ -103,7 +103,8 @@ def _follow_rename(account: RiotAccount, match: Match, p: dict) -> None:
 
 
 def rescore(session: Session, settings: Settings) -> int:
-    """Score every game again with the current weights. Returns how many changed."""
+    """Score every game again with the current weights, and check again whether its role
+    and length let it have a video. Returns how many changed."""
     changed = 0
     for pg in session.scalars(select(PlayerGame).options(selectinload(PlayerGame.match))):
         p = next(
@@ -117,8 +118,14 @@ def rescore(session: Session, settings: Settings) -> int:
         if p is None:
             continue
         score = game_score(p, settings)
-        if score != pg.score:
-            pg.score, changed = score, changed + 1
+        reason = skip_reason(
+            pg.match.details,
+            p,
+            min_duration_s=settings.min_game_duration_s,
+            excluded_positions=settings.excluded_positions,
+        )
+        if score != pg.score or reason != pg.skip_reason:
+            pg.score, pg.skip_reason, changed = score, reason, changed + 1
     session.commit()
     return changed
 

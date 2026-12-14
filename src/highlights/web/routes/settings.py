@@ -21,6 +21,9 @@ from highlights.web.templating import redirect, render
 
 router = APIRouter(prefix="/settings")
 
+# Settings that change games' scores or whether they may have a video.
+RESCORE_FIELDS = {*SCORE_FIELDS, "excluded_positions", "min_game_duration_s"}
+
 LABELS = {
     "riot_api_key": "API key",
     "riot_rate_limits": "Rate limits",
@@ -227,7 +230,7 @@ async def save(request: Request, session: SessionDep, group_slug: str):
     session.commit()
     get_settings.cache_clear()
     msg = f"Saved {changed} setting{'s' if changed != 1 else ''}" if changed else "No changes"
-    if changed and any(n in SCORE_FIELDS for n in names):
+    if changed and any(n in RESCORE_FIELDS for n in names):
         msg += f"; {rescore(session, get_settings())} games rescored"
     return redirect(request, f"/settings#{group_slug}", ok=msg)
 
@@ -240,7 +243,7 @@ def reset(request: Request, session: SessionDep, name: str):
         session.delete(row)
         session.commit()
         get_settings.cache_clear()
-        if name in SCORE_FIELDS:
+        if name in RESCORE_FIELDS:
             rescore(session, get_settings())
     label = LABELS.get(name, name)
     return redirect(request, f"/settings#{group}", ok=f"{label}: back to the .env value")

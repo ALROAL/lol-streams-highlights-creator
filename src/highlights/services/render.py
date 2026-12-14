@@ -477,9 +477,11 @@ def plan_clips(
     zero: float,
     duration: float,
     loudness: Loudness | None,
+    position: str | None = None,
 ) -> list[Clip]:
-    """Clips (positions in the file at `path`, whose in-game 0:00 is at `zero`)."""
-    groups = to_groups(moments)
+    """Clips (positions in the file at `path`, whose in-game 0:00 is at `zero`), for a
+    player in this role."""
+    groups = to_groups(moments, position=position)
 
     def local_zero(group) -> float:
         anchor = group.start + CLOCK_ANCHOR_S
@@ -616,7 +618,7 @@ def plan_video(
     source_duration, has_audio = probe(src)
     loudness = Loudness.of(src) if has_audio else None
     moments = [Moment.from_dict(m) for m in pg.moments]
-    clips = plan_clips(moments, src, d.game_zero_s, source_duration, loudness)
+    clips = plan_clips(moments, src, d.game_zero_s, source_duration, loudness, pg.position)
     if not clips:
         raise RenderFailed("No clips")
 

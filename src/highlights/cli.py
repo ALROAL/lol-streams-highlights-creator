@@ -667,7 +667,9 @@ def render(
             return
         console.print(f"{len(pgs)} game(s) to render:")
         for pg in pgs:
-            clips = to_intervals([Moment.from_dict(m) for m in pg.moments or []])
+            clips = to_intervals(
+                [Moment.from_dict(m) for m in pg.moments or []], position=pg.position
+            )
             console.print(
                 f"  {make_title(game_facts(pg, dd))}\n    [dim]{pg.match_id}: {len(clips)} clips, "
                 f"about {hms(total_duration(clips))}[/dim]"
@@ -1357,7 +1359,9 @@ def games(
         for pg in session.scalars(query):
             m = pg.match
             if pg.moments is not None:
-                clips = to_intervals([Moment.from_dict(d) for d in pg.moments])
+                clips = to_intervals(
+                    [Moment.from_dict(d) for d in pg.moments], position=pg.position
+                )
                 hl = f"{len(clips)} clips, {total_duration(clips) / 60:.1f} min"
             else:
                 hl = "-"

@@ -259,9 +259,9 @@ class Settings(BaseSettings):
         12 * 60, "Choosing games", "Shorter games (seconds) don't get a video.", ge=0
     )
     excluded_positions: list[str] = _field(
-        ["JUNGLE"],
+        [],
         "Choosing games",
-        "Games in these roles don't get a video.",
+        "Games in these roles don't get a video. Changing it checks every game again.",
         extra={"choices": POSITIONS},
     )
     min_score: float = _field(
@@ -298,7 +298,7 @@ class Settings(BaseSettings):
         ge=1,
     )
     pick_role_mix: str = _field(
-        "MID 3, ADC 3, TOP 3, SUPPORT 1",
+        "MID 3, ADC 3, TOP 3, JUNGLE 3, SUPPORT 1",
         "Choosing games",
         "The share of the videos each role should get over a week. Roles left out aren't picked.",
     )

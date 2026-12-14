@@ -39,9 +39,9 @@ cleanup** (Settings → Automation):
   Choosing games); only when there's none, an older one, never older than 48 hours. Newest
   first, but it keeps a mix: a game counts as older by 6 hours for each video its streamer
   has had over their share of the last 7 days, and for each one they had in the last 24
-  hours, and likewise for its role (mid 3, ADC 3, top 3, support 1 by default; jungle isn't
-  picked). A better game counts as newer, by up to half a day. The extra publish times are
-  only filled with fresh games, when there are more of them than regular times in the next
+  hours, and likewise for its role (mid 3, ADC 3, top 3, jungle 3, support 1 by default).
+  A better game counts as newer, by up to half a day. The extra publish times are only
+  filled with fresh games, when there are more of them than regular times in the next
   12 hours. A picked game that fails (its download or render fails 3 times, or it isn't
   made within a day) is given up and another one takes its time.
 - **shorts pick** and **shorts make** do the same for the YouTube Shorts (see "Shorts").
@@ -136,6 +136,9 @@ accounts have to come from elsewhere (e.g. lolpros.gg).
 
 1. The game's moments (kills, deaths, assists, multi-kills, objectives, towers, the start
    and the end) become clips; moments close together share one clip.
+   A jungler's clips differ: a fight in the first 14 minutes (a gank) starts 28 s before
+   its kill, to show the walk into the lane, and an objective they took with no fight of
+   theirs within 30 s shows only the last 6 s before it and 4 s after.
 2. Each clip is placed through the position of in-game 0:00 read in the downloaded file,
    and checked again against the in-game clock where it starts, in case the broadcast
    skipped or the game paused. Its edges then move to the quietest moment within 2.5 s,

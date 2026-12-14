@@ -22,6 +22,15 @@ WINDOWS: dict[str, tuple[float, float]] = {
     "GAME_END": (20, 25),
 }
 
+# A jungler's clips. A gank in the laning phase is shown from the walk into the lane, and an
+# objective nobody fought over only from just before the smite: its last hits are the
+# moment, the 20 seconds before it are the jungler hitting it alone.
+GANK_UNTIL_S = 14 * 60.0
+GANK_BEFORE_S = 28.0
+GANK_KINDS = {"KILL", "DEATH", "ASSIST", "MULTI_KILL", "FIRST_BLOOD"}
+SECURE_WINDOW = (6.0, 4.0)
+CONTEST_S = 30.0  # an objective with a fight of the player's this close was fought over
+
 # Voidgrubs (HORDE) spawn in groups and rarely make good clips.
 OBJECTIVE_MONSTERS = {"DRAGON", "BARON_NASHOR", "RIFTHERALD", "ATAKHAN"}
 
@@ -116,17 +125,36 @@ class Group:
     moments: list[Moment]
 
 
+def window_of(
+    m: Moment,
+    windows: dict[str, tuple[float, float]],
+    position: str | None,
+    kills: list[float],
+) -> tuple[float, float]:
+    """Seconds shown before and after a moment, for a player in this role. `kills`: the
+    champion kills the player was in (theirs, their deaths and assists)."""
+    before, after = windows[m.kind]
+    if position == "JUNGLE":
+        if m.kind in GANK_KINDS and m.t < GANK_UNTIL_S:
+            before = max(before, GANK_BEFORE_S)
+        elif m.kind == "OBJECTIVE" and not any(abs(k - m.t) <= CONTEST_S for k in kills):
+            before, after = SECURE_WINDOW
+    return before, after
+
+
 def to_groups(
     moments: list[Moment],
     windows: dict[str, tuple[float, float]] = WINDOWS,
     merge_gap: float = 1.0,
+    position: str | None = None,
 ) -> list[Group]:
-    """Turn moments into clips, merging the ones whose windows overlap or touch."""
+    """Turn moments into clips, merging the ones whose windows overlap or touch. The
+    player's role (Riot's teamPosition) changes some windows: see window_of."""
+    kills = sorted(m.t for m in moments if m.kind in ("KILL", "DEATH", "ASSIST"))
+    shown = [(m, window_of(m, windows, position, kills)) for m in moments if m.kind in windows]
     groups: list[Group] = []
-    for m in sorted(
-        (m for m in moments if m.kind in windows), key=lambda m: m.t - windows[m.kind][0]
-    ):
-        start, end = m.t - windows[m.kind][0], m.t + windows[m.kind][1]
+    for m, (before, after) in sorted(shown, key=lambda x: x[0].t - x[1][0]):
+        start, end = m.t - before, m.t + after
         if groups and start <= groups[-1].end + merge_gap:
             groups[-1].end = max(groups[-1].end, end)
             groups[-1].moments.append(m)
@@ -139,9 +167,10 @@ def to_intervals(
     moments: list[Moment],
     windows: dict[str, tuple[float, float]] = WINDOWS,
     merge_gap: float = 1.0,
+    position: str | None = None,
 ) -> list[tuple[float, float]]:
     """Clip intervals (in-game seconds), merging ones that overlap or touch."""
-    return [(g.start, g.end) for g in to_groups(moments, windows, merge_gap)]
+    return [(g.start, g.end) for g in to_groups(moments, windows, merge_gap, position)]
 
 
 def total_duration(intervals: list[tuple[float, float]]) -> float:
