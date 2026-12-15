@@ -26,7 +26,7 @@ import shutil
 import subprocess
 import tempfile
 import time
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -102,7 +102,8 @@ LAYOUT_WORKERS = 4
 BYTES_PER_SECOND = 2e6  # the broadcast and the Short, with some margin
 TRANSCRIPT_MAX = 2000
 NO_WEBCAM = "No webcam on stream"
-NO_WEBCAM_WAIT = timedelta(days=3)  # a streamer without one is left out this long
+NO_WEBCAM_WAIT = timedelta(days=3)  # a streamer without one is left out this long...
+WEBCAM_SEEN = timedelta(days=7)  # ...unless a Short showed theirs this recently
 # A webcam found wider or taller than this share of the screen is its frame not found (a
 # camera without one, over a busy game): the streamer's last one is used, if the face is in it.
 MAX_CAM_W, MAX_CAM_H = 0.5, 0.6
@@ -220,22 +221,45 @@ def best_play(pg: PlayerGame) -> Play | None:
     return max(plays, key=lambda p: (p.kills, -p.t), default=None)
 
 
-def no_webcam(session: Session, at: datetime) -> set[int]:
-    """Streamers whose last Short, in the last days, failed for want of a face on stream:
-    they're left out for a while rather than failing again."""
+@dataclass
+class NoWebcam:
+    """Where a Short can't be made for want of a face on stream."""
+
+    streamers: set[int] = field(default_factory=set)  # never on camera lately
+    vods: set[str] = field(default_factory=set)  # off camera in this broadcast only
+
+    def skips(self, pg: PlayerGame) -> bool:
+        return pg.account.streamer_id in self.streamers or pg.vod_id in self.vods
+
+
+def no_webcam(session: Session, at: datetime) -> NoWebcam:
+    """Streamers whose last Short, in the last days, failed for want of a face on stream
+    are left out for a while rather than failing again. One who had a webcam in a Short
+    lately just had it off: only the broadcasts where it was off are left out."""
     last: dict[int, Short] = {}
+    off: dict[int, set[str]] = defaultdict(set)
+    seen = set()
     for s in session.scalars(
         select(Short)
-        .where(Short.finished_at >= at - NO_WEBCAM_WAIT)
+        .where(Short.finished_at >= at - WEBCAM_SEEN)
         .options(selectinload(Short.player_game).selectinload(PlayerGame.account))
         .order_by(Short.finished_at)
     ):
-        last[s.player_game.account.streamer_id] = s
-    return {
-        streamer
-        for streamer, s in last.items()
-        if s.status == ShortStatus.FAILED and (s.error or "").startswith(NO_WEBCAM)
-    }
+        streamer = s.player_game.account.streamer_id
+        if s.status == ShortStatus.DONE and s.layout is not None:
+            seen.add(streamer)
+        if s.finished_at < at - NO_WEBCAM_WAIT:
+            continue
+        last[streamer] = s
+        if s.status == ShortStatus.FAILED and (s.error or "").startswith(NO_WEBCAM):
+            off[streamer].add(s.player_game.vod_id)
+    result = NoWebcam()
+    for streamer, s in last.items():
+        if streamer in seen:
+            result.vods |= off[streamer]
+        elif s.status == ShortStatus.FAILED and (s.error or "").startswith(NO_WEBCAM):
+            result.streamers.add(streamer)
+    return result
 
 
 # A game, its play (for a recap: its last part and the streamer's kills), the kind of
@@ -273,7 +297,7 @@ def candidates(session: Session, settings: Settings, at: datetime) -> list[Candi
     skip = no_webcam(session, at)
     found = []
     for pg in session.scalars(query):
-        if pg.account.streamer_id in skip:
+        if skip.skips(pg):
             continue
         if (pg.match_id, ShortKind.PLAY) not in done:
             play = best_play(pg)
