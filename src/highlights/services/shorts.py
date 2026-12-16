@@ -59,7 +59,7 @@ from highlights.models import (
     YouTubeAccount,
     YouTubeVideo,
 )
-from highlights.moments import Moment, Play, recap_parts, short_plays
+from highlights.moments import RECAP_MIN_S, Moment, Play, recap_parts, short_plays
 from highlights.platforms import channel_url
 from highlights.services import youtube as yt
 from highlights.services.downloads import DownloadError, check_disk
@@ -74,7 +74,7 @@ from highlights.video.cards import CardError, Fonts
 from highlights.video.facecam import Box, Facecam, facecam_in
 from highlights.video.frames import BroadcastReader, FrameError
 from highlights.video.hls import HLSError, download_section
-from highlights.video.render import probe
+from highlights.video.render import probe, silences, sounding
 from highlights.video.short import SRC_H, SRC_W, ShortError, render_short, ui_until
 from highlights.video.speech import follow_speech
 
@@ -96,6 +96,8 @@ SPEECH_AHEAD_S = 12.0  # talking, and goes on up to this much longer while they 
 LONGEST_S = 60.0  # ...but is never longer than this
 MAX_DRIFT_S = 5.0  # a clock reading further off than this from the broadcast's is a misread
 SHORT_SLACK_S = 2.0  # a made Short shorter than its cut by more than this is broken
+MIN_PART_S = 4.0  # a recap's part left this short by silence on stream is left out
+NO_SOUND = "No sound on stream"
 LAYOUT_HEIGHT = 720  # frames for the layout are taken at this quality (smaller segments)
 LAYOUT_EDGE_S = 60.0  # ...from this far into the game to this far from its end
 LAYOUT_WORKERS = 4
@@ -660,13 +662,14 @@ def make_short(
                 parts = []
                 inputs: list[str] = []
                 filters = []
-                for n, (begin_s, finish_s) in enumerate(intervals):
+                kept = []  # the parts, without the broadcast's silences
+                for begin_s, finish_s in intervals:
                     a, b = zero + begin_s - MARGIN_S, zero + finish_s + MARGIN_S
                     if playlist.duration < b:
                         raise ShortFailed(
                             f"The broadcast is {playlist.duration:.0f}s long: recap incomplete"
                         )
-                    source = work / f"recap_{n}.mp4"
+                    source = work / f"recap_{len(parts)}.mp4"
                     first, _ = download_section(
                         reader.client,
                         playlist,
@@ -680,6 +683,21 @@ def make_short(
                     if read is not None and abs(read - expected) > MAX_DRIFT_S:
                         read = None  # a misread
                     offset = max(0.0, (read if read is not None else expected) + begin_s)
+                    # No sound there on stream (muted by Twitch, or lost): only the rest.
+                    silent = silences(source, offset, offset + finish_s - begin_s)
+                    if silent:
+                        a, b = sounding(offset, offset + finish_s - begin_s, silent)
+                        log.warning(
+                            "%s: no sound in %s of the recap's part at %.0fs",
+                            pg.match_id,
+                            ", ".join(f"{x - offset:.0f}-{y - offset:.0f}s" for x, y in silent),
+                            begin_s,
+                        )
+                        begin_s, finish_s, offset = begin_s + a - offset, begin_s + b - offset, a
+                        if finish_s - begin_s < MIN_PART_S:
+                            continue
+                    kept.append((begin_s, finish_s))
+                    n = len(parts)
                     dur = finish_s - begin_s
                     inputs += ["-i", str(source)]
                     filters.append(
@@ -687,6 +705,11 @@ def make_short(
                         f"[{n}:a]atrim=start={offset:.3f}:duration={dur:.3f},asetpts=PTS-STARTPTS[a{n}]"
                     )
                     parts.append(f"[v{n}][a{n}]")
+                if kept != intervals:
+                    if sum(b - a for a, b in kept) < RECAP_MIN_S:
+                        raise ShortFailed(f"{NO_SOUND}: too little of the recap left", final=True)
+                    intervals = kept
+                    s.intervals = [{"start": round(a, 1), "end": round(b, 1)} for a, b in kept]
                 concat = work / "recap.mp4"
                 graph = (
                     ";".join(filters)
@@ -749,6 +772,8 @@ def make_short(
                     )
                     read = None
                 at0 = read if read is not None else expected
+                if silences(clip, at0 + s.start_s, at0 + s.end_s):
+                    raise ShortFailed(f"{NO_SOUND} during the play", final=True)
 
             if s.layout is None:
                 step("Finding the webcam")

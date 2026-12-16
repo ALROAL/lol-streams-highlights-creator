@@ -9,6 +9,7 @@ with xfade / acrossfade.
 import contextlib
 import json
 import math
+import re
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -16,6 +17,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 WIDTH, HEIGHT, FPS = 1920, 1080, 60
+# No sound at all: a broadcast Twitch muted without saying so, or that lost its sound (a
+# quiet room, or a quiet moment in the game, is still well above this).
+SILENCE_DB = -80
+SILENCE_MIN_S = 1.5
 
 
 class RenderError(Exception):
@@ -57,6 +62,53 @@ def probe(path: Path) -> tuple[float, bool]:
     info = json.loads(result.stdout)
     has_audio = any(s.get("codec_type") == "audio" for s in info.get("streams", []))
     return float(info["format"]["duration"]), has_audio
+
+
+def silences(path: Path, start: float, end: float) -> list[tuple[float, float]]:
+    """The stretches of [start, end] in the file with no sound at all."""
+    result = subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "info",
+            "-ss",
+            f"{start:.3f}",
+            "-t",
+            f"{end - start:.3f}",
+            "-i",
+            str(path),
+            "-vn",
+            "-af",
+            f"silencedetect=noise={SILENCE_DB}dB:d={SILENCE_MIN_S}",
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise RenderError(f"Can't read {path.name}: {result.stderr.strip()[-200:]}")
+    found, began = [], None
+    for kind, t in re.findall(r"silence_(start|end): (-?[\d.]+)", result.stderr):
+        if kind == "start":
+            began = start + max(0.0, float(t))
+        elif began is not None:
+            found.append((began, min(end, start + float(t))))
+            began = None
+    if began is not None:
+        found.append((began, end))
+    return found
+
+
+def sounding(start: float, end: float, silent: list[tuple[float, float]]) -> tuple[float, float]:
+    """The longest stretch of [start, end] outside the silent ones."""
+    pieces, at = [], start
+    for a, b in sorted(silent):
+        pieces.append((at, max(at, a)))
+        at = max(at, b)
+    pieces.append((at, max(at, end)))
+    return max(pieces, key=lambda p: p[1] - p[0])
 
 
 def usable_length(duration: float) -> float:
