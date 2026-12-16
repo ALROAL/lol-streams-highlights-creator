@@ -23,6 +23,7 @@ import logging
 import math
 import re
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -42,7 +43,9 @@ from highlights.video.cards import (
     _round_icon,
     _text,
 )
+from highlights.video.clock import read_clock
 from highlights.video.facecam import Box
+from highlights.video.frames import FrameError, grab_frame
 
 log = logging.getLogger(__name__)
 
@@ -78,6 +81,13 @@ FITS = 0.9  # ...this share of the time
 CAPTION_Y = TOP_H + 64
 CAPTION_H = 80  # a caption's height (capitals, with their outline and shadow)
 BAND_PAD = 18  # room kept over and under the score panel and captions, in the band
+# The game's score panel and HUD go at the game's end (the victory or defeat banner, the stats
+# after it): the panel's clock is read this often, from this long before the end on record
+# (they can go a few seconds before it), and again this often around the last reading.
+UI_LOOK_S = 1.0
+UI_EARLY_S = 30.0
+UI_FINE_S = 0.25
+UI_WORKERS = 4
 BRAND_MIN = 104  # the band with the channel's name at the bottom is at least this tall
 LOGO = 72  # the channel's picture in it
 SCORE_OUT_W = 672  # the game's score panel is shown this wide at most...
@@ -604,6 +614,39 @@ def overlay(
 # -- rendering -------------------------------------------------------------------------
 
 
+def ui_until(video: Path, start: float, length: float, end_at: float) -> float | None:
+    """How long into the Short (from `start` in `video`, `length` long) the game's score
+    panel and HUD are on screen, if they go before the Short ends: the game ends at about
+    `end_at` in the file, and they go with the panel's clock, the last moment that can be
+    read."""
+    stop = start + length
+    first = max(start, end_at - UI_EARLY_S)
+    if first >= stop:
+        return None
+
+    def readable(t: float) -> bool:
+        try:
+            return read_clock(grab_frame(str(video), t)) is not None
+        except FrameError:
+            return False
+
+    times = [first + i * UI_LOOK_S for i in range(int((stop - first) / UI_LOOK_S) + 1)]
+    with ThreadPoolExecutor(UI_WORKERS) as pool:
+        seen = list(pool.map(readable, times))
+    if True not in seen or seen[-1]:
+        return None  # never seen here (another layout) or there to the end
+    last = len(seen) - 1 - seen[::-1].index(True)
+    if len(seen) - 1 - last < 2:
+        return None  # only the very last look missed it: a misread
+    gone = times[last + 1]
+    steps = int(UI_LOOK_S / UI_FINE_S)
+    fine = [times[last] + i * UI_FINE_S for i in range(1, steps)]
+    with ThreadPoolExecutor(UI_WORKERS) as pool:
+        looks = zip(fine, pool.map(readable, fine), strict=True)
+        gone = next((t for t, ok in looks if not ok), gone)
+    return gone - start
+
+
 def render_short(
     video: Path,
     start: float,
@@ -620,10 +663,11 @@ def render_short(
     preset: str = "fast",
     crf: int = 20,
     logo: Path | None = None,
+    ui_for: float | None = None,
 ) -> list[Word]:
     """Encode the Short. `hud` and `score` are the game's HUD and score panel on the
-    screen, if they were found, `logo` the channel's picture. Returns the words used for
-    the captions."""
+    screen, if they were found, `logo` the channel's picture, `ui_for` how long they are
+    shown (all along if None: see ui_until). Returns the words used for the captions."""
     words = transcribe(video, start, length, models)
     top = face_crop(cam, face)
     strip = hud_strip(hud, cam)
@@ -657,7 +701,10 @@ def render_short(
         s, s_h = strip
         parts["hud"] = (s.w, s.h, str(s.x), s.y, s_h)
     sources = [*parts, "score"] if score_at else list(parts)
-    stack = ["top", "band", "shown", *(["hud"] if strip else []), "low"]
+    # The HUD, until it goes from the screen, if it does: then a band like the others.
+    hud_goes = strip is not None and ui_for is not None
+    hud = "hud_end" if hud_goes else "hud"
+    stack = ["top", "band", "shown", *([hud] if strip else []), "low"]
 
     def blur(h: int) -> str:  # (boxblur's radius can't pass a quarter of the height)
         return f"boxblur={max(1, min(24, h // 4 - 1))}:2,eq=brightness=-0.18:saturation=0.7"
@@ -673,14 +720,24 @@ def render_short(
         )
         # The bands: the top (and the bottom) of the game shown, mirrored (so they carry
         # on from the game's edge), stretched, blurred and darkened.
-        + f"[game]split=3[shown][mirror_top][mirror_low];"
+        + f"[game]split={4 if hud_goes else 3}[shown][mirror_top][mirror_low]"
+        f"{'[mirror_hud]' if hud_goes else ''};"
         f"[mirror_top]crop={W}:{top_rows}:0:0,vflip,scale={W}:{band},{blur(band)}[band];"
         f"[mirror_low]crop={W}:{low_rows}:0:{game.out_h - low_rows},vflip,"
         f"scale={W}:{low},{blur(low)}[low];"
-        + "".join(f"[{p}]" for p in stack)
-        + f"vstack={len(stack)}[stack];"
     )
+    if strip and hud_goes:
+        s_h = strip[1]
+        hud_rows = min(s_h, game.out_h)
+        graph += (
+            f"[mirror_hud]crop={W}:{hud_rows}:0:{game.out_h - hud_rows},vflip,"
+            f"scale={W}:{s_h},{blur(s_h)}[hud_bare];"
+            f"[hud][hud_bare]overlay=0:0:enable='gte(t,{ui_for:.3f})'[hud_end];"
+        )
+    graph += "".join(f"[{p}]" for p in stack) + f"vstack={len(stack)}[stack];"
     inputs = ["-i", str(video), "-i", str(png)]
+    # The panel (and its frame, in the overlay) until it goes from the screen, if it does.
+    shown = f":enable='lt(t,{ui_for:.3f})'" if score_at and ui_for is not None else ""
     if score and score_at:  # with its corners rounded off by a mask (input 2)
         mask = work / "score_mask.png"
         rounded_mask(score_at.w, score_at.h).save(mask)
@@ -689,10 +746,20 @@ def render_short(
             f"[src_score]crop={score.w}:{score.h}:{score.x}:{score.y},"
             f"scale={score_at.w}:{score_at.h}:flags=lanczos,setsar=1,format=rgba[score_rgb];"
             f"[2:v]format=gray[score_alpha];[score_rgb][score_alpha]alphamerge[score];"
-            f"[stack][score]overlay={score_at.x}:{score_at.y}[stack2];"
+            f"[stack][score]overlay={score_at.x}:{score_at.y}{shown}[stack2];"
         )
+    under = "stack2" if score_at else "stack"
+    if shown:  # then the overlay without the panel's frame (input 3)
+        bare = work / "overlay_bare.png"
+        overlay(streamer, fonts, hud_at, None, H - low, logo).save(bare)
+        inputs += ["-i", str(bare)]
+        graph += (
+            f"[{under}][1:v]overlay=0:0{shown}[with_score];"
+            f"[with_score][3:v]overlay=0:0:enable='gte(t,{ui_for:.3f})'[framed];"
+        )
+    else:
+        graph += f"[{under}][1:v]overlay=0:0[framed];"
     graph += (
-        f"[{'stack2' if score_at else 'stack'}][1:v]overlay=0:0[framed];"
         f"[framed]ass={ass.as_posix()}:fontsdir={fonts.bold.parent.as_posix()},"
         f"format=yuv420p[v];"
         f"[0:a]loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=in:d={fade},"

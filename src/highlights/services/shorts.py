@@ -75,7 +75,7 @@ from highlights.video.facecam import Box, Facecam, facecam_in
 from highlights.video.frames import BroadcastReader, FrameError
 from highlights.video.hls import HLSError, download_section
 from highlights.video.render import probe
-from highlights.video.short import SRC_H, SRC_W, ShortError, render_short
+from highlights.video.short import SRC_H, SRC_W, ShortError, render_short, ui_until
 from highlights.video.speech import follow_speech
 
 log = logging.getLogger(__name__)
@@ -589,6 +589,24 @@ def earlier_webcam(session: Session, pg: PlayerGame, face: Box) -> Box | None:
     return None
 
 
+def game_end_in(
+    pg: PlayerGame, intervals: list[tuple[float, float]], at0: float | None
+) -> float | None:
+    """Where the game ends in a Short's clip: a play's, whose in-game 0:00 is at `at0`, or
+    (`at0` None) a recap's, its parts (game times) joined. None if a recap doesn't get there."""
+    end_t = next(
+        (m["t"] for m in pg.moments or [] if m["kind"] == "GAME_END"), float(pg.match.duration_s)
+    )
+    if at0 is not None:
+        return at0 + end_t
+    done = 0.0  # a recap: the parts before
+    for a, b in intervals:
+        if a <= end_t <= b:
+            return done + end_t - a
+        done += b - a
+    return None
+
+
 def _workdir(settings: Settings) -> tempfile.TemporaryDirectory:
     base = settings.data_dir / "tmp"
     base.mkdir(parents=True, exist_ok=True)
@@ -762,13 +780,20 @@ def make_short(
                 )
                 length = min(finish - begin, LONGEST_S)
 
+            # The score panel and HUD go with the game's end, if the Short shows it.
+            end_at = game_end_in(pg, intervals, None if recap else at0)
+            ui_for = None
+            if (cam.score or cam.hud) is not None and end_at is not None:
+                step("Finding the game's end")
+                ui_for = ui_until(clip, begin, length, end_at)
+
             step("Rendering")
             part = work / "short.mp4"
             words = render_short(
                 clip, begin, length, cam.box, cam.face, facts.streamer,
                 Fonts.in_assets(settings.assets_dir), models_dir(settings), part, work,
                 hud=cam.hud, score=cam.score, preset=settings.render_preset,
-                crf=settings.render_crf, logo=channel_logo(settings),
+                crf=settings.render_crf, logo=channel_logo(settings), ui_for=ui_for,
             )  # fmt: skip
             # A broadcast still being written can serve segments whose video breaks off
             # while the sound goes on: the Short then comes out a couple of seconds long.
