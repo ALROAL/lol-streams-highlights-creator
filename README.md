@@ -101,7 +101,9 @@ the channel's picture and name on a band like the first, with the rest of the he
   champion by its health bar, writes the captions with faster-whisper (run on this
   computer: the large-v3 turbo model, in the streamer's language, told the game's
   champions, the streamer's name and the game's terms, and hearing 4 s before the Short;
-  the announcer's lines are left out) and renders it to `data/shorts/<streamer>/`. A play Short shows from 12 s before
+  the announcer's lines are left out, and so are the game's champions' voice lines, from
+  the League of Legends Wiki's audio pages, the English one's and the Spanish one's, cached
+  in `data/voicelines/`) and renders it to `data/shorts/<streamer>/`. A play Short shows from 12 s before
   the streak's first kill to 5 s after its last (20 to 45 s), then, like the videos'
   clips, starts up to 3 s earlier and goes on up to 12 s longer while the streamer is
   talking, so their reaction isn't cut off (60 s at most). A face the detector can't see (a

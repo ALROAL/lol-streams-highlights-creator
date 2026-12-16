@@ -77,6 +77,7 @@ from highlights.video.hls import HLSError, download_section
 from highlights.video.render import probe, silences, sounding
 from highlights.video.short import SRC_H, SRC_W, ShortError, render_short, ui_until
 from highlights.video.speech import follow_speech
+from highlights.voicelines import VoiceLines
 
 log = logging.getLogger(__name__)
 
@@ -597,6 +598,24 @@ def caption_words(pg: PlayerGame, facts: GameFacts, dd: DataDragon) -> list[str]
     return [facts.streamer, *dict.fromkeys(names)]
 
 
+def game_voice_lines(
+    pg: PlayerGame, settings: Settings, dd: DataDragon, language: str
+) -> list[str]:
+    """The voice lines of the game's champions: in English (most streamers play with the
+    game in English) and in the streamer's language."""
+    english = DataDragon(dd.cache_dir, dd._client, locale="en_US")
+    names = {
+        english.display_name(p["championName"]) for p in pg.match.details["info"]["participants"]
+    }
+    with VoiceLines(settings.data_dir / "voicelines") as vl:
+        return [
+            line
+            for name in sorted(names)
+            for lang_ in dict.fromkeys(["en", language])
+            for line in vl.lines(name, lang_)
+        ]
+
+
 def game_end_in(
     pg: PlayerGame, intervals: list[tuple[float, float]], at0: float | None
 ) -> float | None:
@@ -819,14 +838,15 @@ def make_short(
                 ui_for = ui_until(clip, begin, length, end_at)
 
             step("Rendering")
+            language = pg.account.streamer.language or lang()
             part = work / "short.mp4"
             words = render_short(
                 clip, begin, length, cam.box, cam.face, facts.streamer,
                 Fonts.in_assets(settings.assets_dir), models_dir(settings), part, work,
                 hud=cam.hud, score=cam.score, preset=settings.render_preset,
                 crf=settings.render_crf, logo=channel_logo(settings), ui_for=ui_for,
-                language=pg.account.streamer.language or lang(),
-                vocabulary=caption_words(pg, facts, dd),
+                language=language, vocabulary=caption_words(pg, facts, dd),
+                voice_lines=game_voice_lines(pg, settings, dd, language),
             )  # fmt: skip
             # A broadcast still being written can serve segments whose video breaks off
             # while the sound goes on: the Short then comes out a couple of seconds long.

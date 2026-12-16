@@ -27,6 +27,7 @@ import subprocess
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
@@ -108,6 +109,15 @@ GAME_TERMS = (
     "Voidgrubs, jungle, mid, bot, top, support, ADC, solo kill, outplay, dive, nexus, "
     "inhib, turret, CS, ward, GG"
 )
+# The champions' voice lines (see voicelines.py) this many words long or more, or a clause
+# of one this long, said about as written (difflib's ratio, word by word: one word in five
+# may be misheard), aren't the streamer's words. Shorter ones are everyday talk too ("just
+# wait a little").
+VOICE_MIN_WORDS = 4
+VOICE_CLAUSE_WORDS = 5
+VOICE_MATCH = 0.8
+VOICE_LETTERS = 0.88  # ...and letter by letter this alike: a misheard word, not another one
+VOICE_LONG = 7  # a line this long may also be heard with a word missing
 # The game's announcer: its lines aren't the streamer's words.
 ANNOUNCER = {
     "en": (
@@ -447,6 +457,45 @@ def without_announcer(words: list[Word], language: str | None) -> list[Word]:
     return [w for w, k in zip(words, keep, strict=True) if k]
 
 
+def _voice_patterns(lines: list[str]) -> list[list[str]]:
+    """Each line's words, and each of its clauses' (the streamer may catch only one)."""
+    found: dict[tuple[str, ...], None] = {}
+    for line in lines:
+        whole = _plain(line).split()
+        if len(whole) >= VOICE_MIN_WORDS:
+            found[tuple(whole)] = None
+        for part in re.split(r"[.!?;,:\u2026\u2014\u2013]+", line):
+            words = _plain(part).split()
+            if len(words) >= VOICE_CLAUSE_WORDS:
+                found[tuple(words)] = None
+    return [list(p) for p in found]
+
+
+def without_voice_lines(words: list[Word], lines: list[str]) -> list[Word]:
+    """The words without the champions' voice lines in them."""
+    if not words or not lines:
+        return words
+    plain = [_plain(w.text).replace(" ", "") for w in words]
+    have = set(plain)
+    keep = [True] * len(words)
+    for line in _voice_patterns(lines):
+        distinct = set(line)
+        if len(distinct & have) < VOICE_MATCH * len(distinct):
+            continue  # most of its words were never said
+        n = len(line)
+        for i in range(len(words)):
+            for m in (n - 1, n, n + 1) if n >= VOICE_LONG else (n, n + 1):
+                if i + m > len(words):
+                    continue
+                window = plain[i : i + m]
+                if SequenceMatcher(None, window, line, autojunk=False).ratio() < VOICE_MATCH:
+                    continue
+                letters = SequenceMatcher(None, " ".join(window), " ".join(line), autojunk=False)
+                if letters.ratio() >= VOICE_LETTERS:
+                    keep[i : i + m] = [False] * m
+    return [w for w, k in zip(words, keep, strict=True) if k]
+
+
 def transcribe(
     video: Path,
     start: float,
@@ -454,9 +503,11 @@ def transcribe(
     models: Path,
     language: str | None = None,
     vocabulary: list[str] | None = None,
+    voice_lines: list[str] | None = None,
 ) -> list[Word]:
     """What the streamer says, word by word (times in seconds from `start`), in
-    `language` (detected if None), with the `vocabulary` it's likely to use."""
+    `language` (detected if None), with the `vocabulary` it's likely to use, without the
+    announcer's and the champions' `voice_lines`."""
     import numpy as np
 
     lead = min(LEAD_S, start)  # heard, for the context, but not shown
@@ -480,7 +531,7 @@ def transcribe(
             text = w.word.strip()
             if text and w.end - lead > 0.05:
                 words.append(Word(max(0.0, w.start - lead), w.end - lead, text))
-    return without_announcer(words, language)
+    return without_voice_lines(without_announcer(words, language), voice_lines or [])
 
 
 def phrases(words: list[Word]) -> list[list[Word]]:
@@ -732,11 +783,12 @@ def render_short(
     ui_for: float | None = None,
     language: str | None = None,
     vocabulary: list[str] | None = None,
+    voice_lines: list[str] | None = None,
 ) -> list[Word]:
     """Encode the Short. `hud` and `score` are the game's HUD and score panel on the
     screen, if they were found, `logo` the channel's picture, `ui_for` how long they are
     shown (all along if None: see ui_until). Returns the words used for the captions."""
-    words = transcribe(video, start, length, models, language, vocabulary)
+    words = transcribe(video, start, length, models, language, vocabulary, voice_lines)
     top = face_crop(cam, face)
     strip = hud_strip(hud, cam)
     # Under the webcam: the band with the score panel and captions, just tall enough, the
