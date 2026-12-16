@@ -8,6 +8,9 @@ import numpy as np
 
 RATE = 8000  # plenty to tell loud from quiet
 WINDOW_S = 0.1
+# No sound at all (as in video.render): -80 dB, the RMS of a 16-bit file's lowest bit or two.
+SILENT_RMS = 1e-4
+SILENT_MIN_S = 1.5
 
 
 class Loudness:
@@ -36,3 +39,18 @@ class Loudness:
             return (lo + hi) / 2
         i = first + int(np.argmin(self.rms[first:last]))
         return (i + 0.5) * self.window_s
+
+    def silences(self, lo: float, hi: float) -> list[tuple[float, float]]:
+        """The stretches between positions lo and hi with no sound at all."""
+        first = max(0, math.floor(lo / self.window_s))
+        last = min(len(self.rms), math.ceil(hi / self.window_s))
+        found, began = [], None
+        for i in range(first, last + 1):
+            quiet = i < last and self.rms[i] < SILENT_RMS
+            if quiet and began is None:
+                began = i
+            elif not quiet and began is not None:
+                if (i - began) * self.window_s >= SILENT_MIN_S:
+                    found.append((max(lo, began * self.window_s), min(hi, i * self.window_s)))
+                began = None
+        return found

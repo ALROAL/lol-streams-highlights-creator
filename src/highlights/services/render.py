@@ -56,6 +56,7 @@ from highlights.video.render import (
     RenderError,
     probe,
     render,
+    sounding,
     timeline,
     usable_length,
 )
@@ -528,7 +529,31 @@ def plan_clips(
             clips[-1].moments += group.moments
         else:
             clips.append(Clip(start, end, z, list(group.moments)))
-    return clips
+    return without_silences(clips, loudness) if loudness is not None else clips
+
+
+def without_silences(clips: list[Clip], loudness: Loudness) -> list[Clip]:
+    """The clips without the broadcast's stretches of no sound at all (muted by Twitch
+    without it saying so, or the stream's sound lost): each keeps its longest stretch with
+    sound and the moments in it; one left too short, or with none of them, is left out."""
+    kept = []
+    for clip in clips:
+        silent = loudness.silences(clip.start, clip.end)
+        if silent:
+            start, end = sounding(clip.start, clip.end, silent)
+            moments = [m for m in clip.moments if start <= clip.zero + m.t <= end]
+            left_out = end - start < MIN_CLIP_S or not moments
+            log.warning(
+                "No sound in %s of the clip at %.0fs: %s",
+                ", ".join(f"{a:.0f}-{b:.0f}s" for a, b in silent),
+                clip.start,
+                "left out" if left_out else f"kept {start:.0f}-{end:.0f}s",
+            )
+            if left_out:
+                continue
+            clip = Clip(start, end, clip.zero, moments)
+        kept.append(clip)
+    return kept
 
 
 # -- rendering ------------------------------------------------------------------------
