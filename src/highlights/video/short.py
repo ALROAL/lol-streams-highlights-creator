@@ -19,17 +19,19 @@ streamer's words as captions, one phrase at a time with the word being said lit 
 Captions come from faster-whisper (run on this computer), with a time for each word.
 """
 
+import functools
 import logging
 import math
 import re
 import subprocess
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
 
-from highlights.i18n import channel_name, lang, tr
+from highlights.i18n import channel_name, tr
 from highlights.video.cards import (
     GLASS,
     HOT,
@@ -96,7 +98,38 @@ SCORE_ROUND = 0.3  # its corners' radius, as a share of its height
 SUPER = 4  # rounded shapes are drawn this many times bigger, then shrunk (smooth edges)
 CAPTION_GAP = 22  # captions sit this far under it
 FACE_AT = 0.42  # the face's middle sits this far down the webcam's part
-WHISPER_MODEL = "small"
+# Captions: Whisper's large-v3 turbo (much better than small over the game's noise), told
+# the words it will hear (the champions, the streamer, the game's terms), and given a few
+# seconds before the Short to start from (its words aren't shown).
+WHISPER_MODEL = "large-v3-turbo"
+LEAD_S = 4.0
+GAME_TERMS = (
+    "League of Legends, gank, flash, ult, ignite, TP, Baron, Drake, Herald, Atakhan, "
+    "Voidgrubs, jungle, mid, bot, top, support, ADC, solo kill, outplay, dive, nexus, "
+    "inhib, turret, CS, ward, GG"
+)
+# The game's announcer: its lines aren't the streamer's words.
+ANNOUNCER = {
+    "en": (
+        "you have slain an enemy", "you have been slain", "an enemy has been slain",
+        "an ally has been slain", "has been slain", "enemy double kill", "enemy triple kill",
+        "enemy quadra kill", "enemy penta kill", "enemy pentakill", "double kill",
+        "triple kill", "quadra kill", "quadrakill", "penta kill", "pentakill", "first blood",
+        "shutdown", "enemy shutdown", "killing spree", "is on a rampage", "is on rampage",
+        "is unstoppable", "is dominating", "is godlike", "is legendary", "has been shut down",
+        "your team has destroyed a turret", "your turret has been destroyed",
+        "your team has destroyed an inhibitor", "your inhibitor has been destroyed",
+        "minions have spawned", "welcome to summoner's rift", "victory", "defeat",
+    ),
+    "es": (
+        "has asesinado a un enemigo", "has sido asesinado", "un enemigo ha sido asesinado",
+        "un aliado ha sido asesinado", "ha sido asesinado", "doble asesinato",
+        "triple asesinato", "asesinato cuadruple", "cuadruple asesinato", "pentakill",
+        "primera sangre", "racha de asesinatos", "tu equipo ha destruido una torreta",
+        "tu torreta ha sido destruida", "los subditos han aparecido",
+        "bienvenido a la grieta del invocador", "victoria", "derrota",
+    ),
+}  # fmt: skip
 MAX_WORDS = 3  # per caption
 MAX_CHARS = 16
 PAUSE_S = 0.6  # a pause this long starts a new caption
@@ -385,36 +418,69 @@ def game_view(
 # -- captions --------------------------------------------------------------------------
 
 
-def transcribe(video: Path, start: float, length: float, models: Path) -> list[Word]:
-    """What the streamer says, word by word (times in seconds from `start`)."""
-    import numpy as np
+@functools.cache
+def whisper(models: Path, name: str = WHISPER_MODEL):
     from faster_whisper import WhisperModel
 
+    return WhisperModel(name, device="cpu", compute_type="int8", download_root=str(models))
+
+
+def _plain(text: str) -> str:
+    """Lower case, without accents or punctuation, to compare words."""
+    text = unicodedata.normalize("NFKD", text.lower())
+    return re.sub(r"[^a-z0-9' ]", "", "".join(c for c in text if not unicodedata.combining(c)))
+
+
+def without_announcer(words: list[Word], language: str | None) -> list[Word]:
+    """The words without the game announcer's lines ("double kill", "has been slain")."""
+    lines = sorted(
+        (line.split() for line in ANNOUNCER.get(language or "", ())), key=len, reverse=True
+    )
+    plain = [_plain(w.text).replace(" ", "") for w in words]
+    keep = [True] * len(words)
+    i = 0
+    while i < len(words):
+        hit = next((len(ln) for ln in lines if plain[i : i + len(ln)] == ln), 0)
+        for j in range(i, i + hit):
+            keep[j] = False
+        i += hit or 1
+    return [w for w, k in zip(words, keep, strict=True) if k]
+
+
+def transcribe(
+    video: Path,
+    start: float,
+    length: float,
+    models: Path,
+    language: str | None = None,
+    vocabulary: list[str] | None = None,
+) -> list[Word]:
+    """What the streamer says, word by word (times in seconds from `start`), in
+    `language` (detected if None), with the `vocabulary` it's likely to use."""
+    import numpy as np
+
+    lead = min(LEAD_S, start)  # heard, for the context, but not shown
     raw = subprocess.run(
-        ["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-i", str(video), "-t", f"{length:.3f}",
-         "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"],
+        ["ffmpeg", "-v", "error", "-ss", f"{start - lead:.3f}", "-i", str(video),
+         "-t", f"{length + lead:.3f}", "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"],
         capture_output=True, check=True,
     ).stdout  # fmt: skip
     audio = np.frombuffer(raw, np.int16).astype(np.float32) / 32768.0
-    model = WhisperModel(
-        WHISPER_MODEL, device="cpu", compute_type="int8", download_root=str(models / "whisper")
-    )
-    # A Spanish channel's streamers speak Spanish: said so, Whisper doesn't take them for
-    # another language now and then. The English channel lets it detect, as it always did.
-    segments, _ = model.transcribe(
+    segments, _ = whisper(models / "whisper").transcribe(
         audio,
-        language="es" if lang() == "es" else None,
+        language=language,
         word_timestamps=True,
         vad_filter=True,
         condition_on_previous_text=False,
+        hotwords=", ".join([*(vocabulary or []), GAME_TERMS]),
     )
     words = []
     for seg in segments:
         for w in seg.words or []:
             text = w.word.strip()
-            if text:
-                words.append(Word(w.start, w.end, text))
-    return words
+            if text and w.end - lead > 0.05:
+                words.append(Word(max(0.0, w.start - lead), w.end - lead, text))
+    return without_announcer(words, language)
 
 
 def phrases(words: list[Word]) -> list[list[Word]]:
@@ -664,11 +730,13 @@ def render_short(
     crf: int = 20,
     logo: Path | None = None,
     ui_for: float | None = None,
+    language: str | None = None,
+    vocabulary: list[str] | None = None,
 ) -> list[Word]:
     """Encode the Short. `hud` and `score` are the game's HUD and score panel on the
     screen, if they were found, `logo` the channel's picture, `ui_for` how long they are
     shown (all along if None: see ui_until). Returns the words used for the captions."""
-    words = transcribe(video, start, length, models)
+    words = transcribe(video, start, length, models, language, vocabulary)
     top = face_crop(cam, face)
     strip = hud_strip(hud, cam)
     # Under the webcam: the band with the score panel and captions, just tall enough, the

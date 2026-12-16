@@ -27,6 +27,8 @@ def seed_from_file(session: Session, client: RiotClient, path: Path) -> SeedRepo
         )
         if created:
             report.streamers_added.append(streamer.twitch_login)
+        if "speaks" in entry:
+            streamer.language = entry["speaks"] or None
         for acc in entry.get("accounts", []):
             try:
                 account, created = add_account(

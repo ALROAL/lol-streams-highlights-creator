@@ -6,6 +6,8 @@
 # source: manual, web (found on a stats site) or stream (spotted on their stream).
 # The region is looked up from Riot; set platform = "euw1" etc. only to override it.
 # A streamer on Kick instead of Twitch: streams_on = "kick", with their Kick channel as `twitch`.
+# The language they speak on stream, for the Shorts' captions: speaks = "es" etc. (default: the
+# channel's language).
 
 [[streamers]]
 twitch = "loltyler1"

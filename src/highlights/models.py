@@ -137,6 +137,8 @@ class Streamer(Base):
     display_name: Mapped[str] = mapped_column(String(64))
     twitch_user_id: Mapped[str | None] = mapped_column(String(32), unique=True)
     active: Mapped[bool] = mapped_column(default=True)
+    # The language they speak on stream ("en", "es"), for captions: the channel's if None.
+    language: Mapped[str | None] = mapped_column(String(8))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
     accounts: Mapped[list["RiotAccount"]] = relationship(

@@ -591,6 +591,12 @@ def earlier_webcam(session: Session, pg: PlayerGame, face: Box) -> Box | None:
     return None
 
 
+def caption_words(pg: PlayerGame, facts: GameFacts, dd: DataDragon) -> list[str]:
+    """The names the streamer is likely to say: the game's champions and their own."""
+    names = [dd.display_name(p["championName"]) for p in pg.match.details["info"]["participants"]]
+    return [facts.streamer, *dict.fromkeys(names)]
+
+
 def game_end_in(
     pg: PlayerGame, intervals: list[tuple[float, float]], at0: float | None
 ) -> float | None:
@@ -819,6 +825,8 @@ def make_short(
                 Fonts.in_assets(settings.assets_dir), models_dir(settings), part, work,
                 hud=cam.hud, score=cam.score, preset=settings.render_preset,
                 crf=settings.render_crf, logo=channel_logo(settings), ui_for=ui_for,
+                language=pg.account.streamer.language or lang(),
+                vocabulary=caption_words(pg, facts, dd),
             )  # fmt: skip
             # A broadcast still being written can serve segments whose video breaks off
             # while the sound goes on: the Short then comes out a couple of seconds long.
